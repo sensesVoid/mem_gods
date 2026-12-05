@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from mem_gods.db import open_db
+from mem_gods.db import UnsupportedStorage, open_db
 from mem_gods.extract import extract
 from mem_gods.guard import looks_sensitive
 from mem_gods.recall import recall, record_delivery
@@ -178,7 +178,13 @@ def main() -> int:
 
     try:
         out = handle(event)
-    except Exception:  # a hook must never break the session
+    except UnsupportedStorage as exc:
+        # Exit 0 regardless, but say why on stderr: a scope that cannot host WAL
+        # must not look like "there is simply no memory here".
+        print(f"mem_gods: {exc}", file=sys.stderr)
+        return 0
+    except Exception as exc:  # a hook must never break the session
+        print(f"mem_gods: hook failed: {exc}", file=sys.stderr)
         return 0
 
     if out:

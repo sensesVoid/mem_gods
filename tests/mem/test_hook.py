@@ -1,8 +1,14 @@
 """Task 11: the hook delivers memory on every event without a tool call."""
 
+import io
+import json
+import sys
 from pathlib import Path
 
-from mem_gods.db import open_db
+import pytest
+
+import mem_gods.hook as hook_module
+from mem_gods.db import UnsupportedStorage, open_db
 from mem_gods.hook import handle
 from mem_gods.render import MAX_HOOK_CHARS
 
@@ -55,6 +61,20 @@ def test_t1_injection_is_logged(seeded_scope):
     handle({"hook_event_name": "UserPromptSubmit", "prompt": "deploy target?",
             "session_id": "s1", "cwd": str(seeded_scope)})
     assert count_delivery(seeded_scope) >= 1
+
+
+def test_main_explains_an_unusable_scope_on_stderr(monkeypatch, capsys):
+    def refuse(*args, **kwargs):
+        raise UnsupportedStorage("scope lives on a synced drive")
+
+    monkeypatch.setattr(hook_module, "open_db", refuse)
+    monkeypatch.setattr(
+        sys, "stdin",
+        io.StringIO(json.dumps({"hook_event_name": "SessionStart", "cwd": "."})),
+    )
+
+    assert hook_module.main() == 0
+    assert "scope lives on a synced drive" in capsys.readouterr().err
 
 
 def test_stop_with_model_extracts_fact(seeded_scope, transcript, stub_model):
