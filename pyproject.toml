@@ -1,0 +1,9 @@
+[project]
+name = "mem_gods"
+version = "0.1.0"
+description = "Push-based memory for LLM agents: SQLite as truth, HDC as a bounded rerank index, no tool call required."
+requires-python = ">=3.10"
+dependencies = ["sqac>=1.5.5"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
