@@ -55,6 +55,8 @@ def open_db(scope_dir: Path) -> sqlite3.Connection:
     # isolation_level=None: autocommit, so explicit transactions in Task 6 are
     # the only transactions and busy_timeout governs every write.
     conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+    # Named-column rows everywhere: callers index by column name, not position.
+    conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA foreign_keys=ON")

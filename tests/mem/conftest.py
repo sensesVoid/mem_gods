@@ -1,6 +1,7 @@
 """Shared fixtures for mem_gods tests."""
 
 import subprocess
+from dataclasses import dataclass
 
 import pytest
 
@@ -70,4 +71,30 @@ def seeded(tmp_path):
     )
 
     yield conn, vectors, scope
+    conn.close()
+
+
+@dataclass
+class FactPair:
+    """Two competing beliefs about the same thing, in one scope."""
+
+    conn: object
+    old_id: int
+    new_id: int
+
+
+@pytest.fixture
+def pair(tmp_path):
+    conn = open_db(tmp_path / "scope")
+
+    def add(fact_id, statement):
+        conn.execute(
+            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, enc_ver)"
+            " VALUES (?,?,?,?,?,?)",
+            (fact_id, statement, "fact", SCOPE_NOW, SCOPE_NOW, SCHEMA_VERSION),
+        )
+
+    add(1, "The deploy target is staging.")
+    add(2, "The deploy target is production.")
+    yield FactPair(conn, 1, 2)
     conn.close()
