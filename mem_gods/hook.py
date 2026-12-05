@@ -82,6 +82,21 @@ def _next_turn_id(conn, session: str) -> str:
     return f"{session}:{int(row[0]) + 1}"
 
 
+def _needle_extractor():
+    """An extractor for Stop, or None so the turn lands in the job queue.
+
+    Constructing one costs nothing: the engine loads on the first extraction.
+    A broken adapter must not cost the turn either, hence the catch.
+    """
+    try:
+        from mem_gods.needle import NeedleExtractor
+
+        return NeedleExtractor()
+    except Exception as exc:  # an unimportable extra is not a session-ending event
+        print(f"mem_gods: no local extractor ({exc}); queuing instead", file=sys.stderr)
+        return None
+
+
 def _enqueue_extract(conn, scope: str, now: int, reason: str) -> None:
     """Nothing is lost when extraction fails: the work waits in the job table."""
     conn.execute(
@@ -176,8 +191,12 @@ def main() -> int:
     except (json.JSONDecodeError, OSError):
         return 0
 
+    # Only Stop extracts; building the extractor for other events would load
+    # an engine the read path never uses.
+    model = _needle_extractor() if event.get("hook_event_name") == "Stop" else None
+
     try:
-        out = handle(event)
+        out = handle(event, model=model)
     except UnsupportedStorage as exc:
         # Exit 0 regardless, but say why on stderr: a scope that cannot host WAL
         # must not look like "there is simply no memory here".

@@ -1,6 +1,6 @@
 """Task 8: turn text becomes validated facts, or nothing at all."""
 
-from mem_gods.extract import build_tool_schema, extract
+from mem_gods.extract import _render_prompt, build_tool_schema, extract
 from mem_gods.transcript import Turn
 
 
@@ -22,3 +22,10 @@ def test_schema_declares_every_field():
     props = build_tool_schema()["parameters"]["properties"]
     assert set(props) >= {"statement", "subject", "predicate", "object",
                           "confidence", "contradicts"}
+
+
+def test_the_prompt_is_the_excerpt_and_nothing_else():
+    """An instruction ahead of the excerpt makes Needle return an empty object."""
+    prompt = _render_prompt([Turn("user", "we use fly.io", 0),
+                             Turn("assistant", "noted", 1)])
+    assert prompt == "user: we use fly.io\nassistant: noted"

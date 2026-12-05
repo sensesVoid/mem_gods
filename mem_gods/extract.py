@@ -35,8 +35,9 @@ def build_tool_schema() -> dict:
     return {
         "name": TOOL_NAME,
         "description": (
-            "Record one durable fact worth remembering across sessions. "
-            "Call once per fact. If the text contains no durable fact, make no call."
+            "Record one durable fact worth remembering across sessions. Record "
+            "only what the text states, never what you infer. Call once per "
+            "fact. If the text contains no durable fact, make no call."
         ),
         "parameters": {
             "type": "object",
@@ -66,11 +67,14 @@ def build_tool_schema() -> dict:
 
 
 def _render_prompt(turns: list[Turn]) -> str:
+    """The excerpt as plain text, with no instruction in front of it.
+
+    The instruction lives in :func:`build_tool_schema`, because that is what
+    extraction models read. A meta-instruction ahead of the excerpt makes
+    Needle return an empty ``object``, which ``_validate`` then drops.
+    """
     body = "\n".join(f"{turn.role}: {turn.text}" for turn in turns)
-    return (
-        "Extract durable facts from this conversation excerpt. Record only what "
-        "is stated, never what you infer.\n\n" + body
-    )[:MAX_PROMPT_CHARS]
+    return body[:MAX_PROMPT_CHARS]
 
 
 def _validate(arguments: dict) -> ExtractedFact:

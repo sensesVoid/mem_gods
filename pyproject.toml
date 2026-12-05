@@ -5,5 +5,10 @@ description = "Push-based memory for LLM agents: SQLite as truth, HDC as a bound
 requires-python = ">=3.10"
 dependencies = ["sqac>=1.5.5"]
 
+[project.optional-dependencies]
+# The Stop-path extractor. Needle 3 ships inside Cactus 4; the engine binary
+# and the ~29 MB weights are fetched once, on first use.
+needle = ["cactus-compute>=4.3"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
