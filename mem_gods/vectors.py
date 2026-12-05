@@ -1,0 +1,133 @@
+"""Append-only hypervector sidecar.
+
+Text lives in SQLite; these 128-byte records are a derived cache that can be
+rebuilt from the facts at any time. Records are 1-based and dense, so record
+``n`` occupies bytes ``(n-1)*128 .. n*128`` and lines up with ``fact.id`` n.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Iterable
+
+from sqac import BSCEncoder
+
+VECTOR_BYTES = 128
+DIMS = VECTOR_BYTES * 8
+SEED = "sqac-v1"
+NGRAM = 3
+
+try:  # the SIMD build ships with sqac; keep a pure-Python path when it does not
+    from sqac import _simd
+except ImportError:  # pragma: no cover
+    _simd = None
+
+_encoder: BSCEncoder | None = None
+
+
+class VectorStoreCorrupt(ValueError):
+    """The sidecar does not hold a whole number of records."""
+
+
+def _default_encoder() -> BSCEncoder:
+    global _encoder
+    if _encoder is None:
+        _encoder = BSCEncoder(dims=DIMS, seed=SEED, ngram=NGRAM)
+    return _encoder
+
+
+def encode_text(text: str, enc: BSCEncoder | None = None) -> bytes:
+    """Encode text to one 128-byte hypervector."""
+    return (enc or _default_encoder()).encode_bits(text)
+
+
+class VectorStore:
+    """A flat file of packed hypervectors, appended and scanned as a batch."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.touch(exist_ok=True)
+
+    def __len__(self) -> int:
+        return self.path.stat().st_size // VECTOR_BYTES
+
+    def append(self, fact_id: int, vec: bytes) -> None:
+        if len(vec) != VECTOR_BYTES:
+            raise ValueError(f"vector must be {VECTOR_BYTES} bytes, got {len(vec)}")
+        expected = len(self) + 1
+        if fact_id != expected:
+            raise ValueError(f"records are dense: expected id {expected}, got {fact_id}")
+        with self.path.open("ab") as f:
+            f.write(vec)
+            f.flush()
+            os.fsync(f.fileno())
+
+    def get(self, fact_id: int) -> bytes | None:
+        if fact_id < 1:
+            return None
+        offset = (fact_id - 1) * VECTOR_BYTES
+        if offset + VECTOR_BYTES > self.path.stat().st_size:
+            return None
+        with self.path.open("rb") as f:
+            f.seek(offset)
+            return f.read(VECTOR_BYTES)
+
+    def scan(self, query: bytes, limit: int = 2000) -> list[tuple[int, int]]:
+        """Every record ranked by Hamming distance to ``query``, best first."""
+        if len(query) != VECTOR_BYTES:
+            raise ValueError(f"query must be {VECTOR_BYTES} bytes, got {len(query)}")
+        n = len(self)
+        if n == 0 or limit <= 0:
+            return []
+
+        with self.path.open("rb") as f:
+            keys = f.read(n * VECTOR_BYTES)
+
+        if _simd is not None:
+            # bulk_similarity returns similarity in [0, 1]; the reader ranks by
+            # distance, so convert and keep the exact integer it came from.
+            sims = _simd.bulk_similarity(query, keys, n, DIMS)
+            pairs = [
+                (i + 1, int(round(DIMS * (1.0 - s))))
+                for i, s in enumerate(sims)
+            ]
+        else:  # pragma: no cover
+            q = int.from_bytes(query, "big")
+            pairs = [
+                (i + 1, (q ^ int.from_bytes(
+                    keys[i * VECTOR_BYTES:(i + 1) * VECTOR_BYTES], "big")).bit_count())
+                for i in range(n)
+            ]
+
+        pairs.sort(key=lambda p: (p[1], p[0]))
+        return pairs[:limit]
+
+    def rebuild(self, pairs: Iterable[tuple[int, bytes]]) -> None:
+        """Rewrite the file densely from an ordered iterable of (id, vector)."""
+        tmp = self.path.with_suffix(".tmp")
+        try:
+            with tmp.open("wb") as f:
+                expected = 1
+                for fact_id, vec in pairs:
+                    if fact_id != expected:
+                        raise ValueError(
+                            f"records are dense: expected id {expected}, got {fact_id}")
+                    if len(vec) != VECTOR_BYTES:
+                        raise ValueError(
+                            f"vector must be {VECTOR_BYTES} bytes, got {len(vec)}")
+                    f.write(vec)
+                    expected += 1
+                f.flush()
+                os.fsync(f.fileno())
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        os.replace(tmp, self.path)
+
+    def integrity(self) -> None:
+        size = self.path.stat().st_size
+        if size % VECTOR_BYTES:
+            raise VectorStoreCorrupt(
+                f"{self.path} is {size} bytes, not a multiple of {VECTOR_BYTES}")
