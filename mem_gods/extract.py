@@ -77,6 +77,31 @@ def _render_prompt(turns: list[Turn]) -> str:
     return body[:MAX_PROMPT_CHARS]
 
 
+def _as_sentence(statement: str, subject: str, predicate: str, obj: str) -> str:
+    """Return a self-contained sentence, synthesising one if needed.
+
+    The extractor model often emits a bare token (e.g. ``fly.io``) in the
+    ``statement`` field. When that happens, prefer a predicate that already
+    reads as a phrase, otherwise build ``"<subject> is <object>"``.
+    """
+    statement = statement.strip()
+    # A real phrase from the model is already a usable sentence fragment;
+    # only a bare token needs to be rebuilt. Keep punctuation as the model
+    # wrote it so stored facts stay consistent with hand-written ones.
+    if " " in statement:
+        return statement
+    predicate = predicate.strip()
+    if " " in predicate:
+        return predicate if predicate.endswith((".", "!", "?")) else predicate + "."
+    # `statement` is the most reliable field (the key value); subject/object
+    # are often noisy or hallucinated, so build the sentence from those two.
+    subject_clean = subject.strip().replace("_", " ").lower()
+    value = statement.strip()
+    if subject_clean and value:
+        return f"{subject_clean} is {value}"
+    return statement
+
+
 def _validate(arguments: dict) -> ExtractedFact:
     statement = arguments["statement"]
     subject = arguments["subject"]
@@ -90,6 +115,11 @@ def _validate(arguments: dict) -> ExtractedFact:
     ):
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{name} must be a non-empty string")
+
+    # The extractor's small model tends to put a bare value in `statement`.
+    # Rebuild it as a sentence when it is not already one, so recall and the
+    # vector index see a self-contained fact rather than a lone token.
+    statement = _as_sentence(statement, subject, predicate, obj)
 
     if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
         raise ValueError("confidence must be a number")
