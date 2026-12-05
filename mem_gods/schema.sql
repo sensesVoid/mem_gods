@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS job (
 );
 
 CREATE TABLE IF NOT EXISTS delivery (
-  turn_id             INTEGER NOT NULL,
+  turn_id             TEXT    NOT NULL,  -- session-qualified turn, e.g. 's1:3'
   tier                TEXT NOT NULL,     -- T0 | T1 | T2
   item_kind           TEXT NOT NULL,
   item_id             INTEGER NOT NULL,

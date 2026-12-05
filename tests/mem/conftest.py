@@ -4,6 +4,11 @@ import subprocess
 
 import pytest
 
+from mem_gods.db import SCHEMA_VERSION, open_db
+from mem_gods.vectors import VectorStore, encode_text
+
+SCOPE_NOW = 1_700_000_000_000
+
 
 @pytest.fixture
 def repo(tmp_path):
@@ -16,3 +21,53 @@ def repo(tmp_path):
         capture_output=True,
     )
     return root
+
+
+def _make_scope(root):
+    scope_dir = root / "scope"
+    conn = open_db(scope_dir)
+    return conn, VectorStore(scope_dir / "vectors.bin"), str(scope_dir)
+
+
+@pytest.fixture
+def empty(tmp_path):
+    """An open, seeded-empty scope: no facts, no state, no vectors."""
+    conn, vectors, scope = _make_scope(tmp_path)
+    yield conn, vectors, scope
+    conn.close()
+
+
+@pytest.fixture
+def seeded(tmp_path):
+    """A scope with current beliefs, one retired belief, state and a skill."""
+    conn, vectors, scope = _make_scope(tmp_path)
+
+    def add_fact(fact_id, statement, tx_to=None):
+        conn.execute(
+            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, tx_to, enc_ver)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (fact_id, statement, "fact", SCOPE_NOW, SCOPE_NOW, tx_to, SCHEMA_VERSION),
+        )
+        vectors.append(fact_id, encode_text(statement))
+
+    add_fact(1, "The deploy target is the staging blue cluster.")
+    add_fact(2, "The deploy target is retired production.", tx_to=SCOPE_NOW + 1000)
+    add_fact(3, "Releases ship from the main branch.")
+    add_fact(4, "Never force-push to main.")
+    add_fact(5, "Storage is Postgres 16.")
+
+    conn.execute(
+        "INSERT INTO agent_state (scope, section, key, body, updated_at) VALUES (?,?,?,?,?)",
+        (scope, "identity", "", "You are a careful engineer.", SCOPE_NOW),
+    )
+    conn.execute(
+        "INSERT INTO agent_state (scope, section, key, body, updated_at) VALUES (?,?,?,?,?)",
+        (scope, "preference", "indent", "Prefer tabs over spaces.", SCOPE_NOW),
+    )
+    conn.execute(
+        "INSERT INTO skill (name, body, pattern, trigger_keys, version) VALUES (?,?,?,?,?)",
+        ("deploy", "Run make deploy.", "procedure", '["deploy","release"]', 1),
+    )
+
+    yield conn, vectors, scope
+    conn.close()
