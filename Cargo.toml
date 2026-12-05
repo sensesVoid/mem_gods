@@ -1,0 +1,3 @@
+[workspace]
+members = ["mem-gods-hook"]
+resolver = "2"

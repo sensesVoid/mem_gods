@@ -1,0 +1,12 @@
+[package]
+name = "mem-gods-hook"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+sha2 = "0.10"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
