@@ -17,8 +17,9 @@ Two limits follow from that choice, and both are deliberate:
   the input, so it always fails on ``confidence``, a number the text does not
   contain. Extraction therefore runs ``strict=False``, and the result still
   passes through ``mem_gods.extract._validate`` like any other model output.
-* ``extract`` returns one object per call, so one ``Stop`` writes at most one
-  fact. ``Extractor`` allows a list; Needle fills one seat of it.
+* ``extract`` returns one object per call, but that object may carry a
+  ``facts`` array, so one ``Stop`` can write every durable fact it holds.
+  ``Extractor`` already allows a list; Needle now fills every seat of it.
 
 The engine is imported on the first extraction, never at import time, so the
 read path does not pay for it and a machine without the extra still runs.
@@ -67,4 +68,25 @@ class NeedleExtractor:
         )
         if not isinstance(result, dict) or not result:
             return []
-        return [{"name": schema.get("name", ""), "arguments": result}]
+
+        name = schema.get("name", "")
+        # Needle fills one object; that object may carry every fact in an
+        # array (commonly `facts`), or the engine/test may hand back a list
+        # directly. Expand any of those into one call per fact.
+        if isinstance(result, list):
+            return [
+                {"name": name, "arguments": item}
+                for item in result if isinstance(item, dict) and item
+            ]
+        if isinstance(result, dict):
+            for key in ("facts", "items", "records", "memories", "entries"):
+                value = result.get(key)
+                if isinstance(value, list):
+                    calls = [
+                        {"name": name, "arguments": item}
+                        for item in value if isinstance(item, dict) and item
+                    ]
+                    if calls:
+                        return calls
+            return [{"name": name, "arguments": result}]
+        return []

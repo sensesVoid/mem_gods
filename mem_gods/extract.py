@@ -15,6 +15,27 @@ from mem_gods.transcript import Turn
 TOOL_NAME = "remember_fact"
 MAX_PROMPT_CHARS = 12_000
 
+FACT_PROPERTIES = {
+    "statement": {
+        "type": "string",
+        "description": "One self-contained sentence stating the fact.",
+    },
+    "subject": {"type": "string", "description": "What the fact is about."},
+    "predicate": {
+        "type": "string",
+        "description": "Snake_case relation, e.g. deploy_target.",
+    },
+    "object": {"type": "string", "description": "The value or target."},
+    "confidence": {
+        "type": "number",
+        "description": "0 to 1: how sure the text states this outright.",
+    },
+    "contradicts": {
+        "type": "integer",
+        "description": "Existing fact id this one conflicts with, if known.",
+    },
+}
+
 
 @dataclass(frozen=True)
 class ExtractedFact:
@@ -32,36 +53,32 @@ class Extractor(Protocol):
 
 
 def build_tool_schema() -> dict:
+    fact_schema = {
+        "type": "object",
+        "properties": dict(FACT_PROPERTIES),
+        "required": ["statement", "subject", "predicate", "object", "confidence"],
+    }
     return {
         "name": TOOL_NAME,
         "description": (
-            "Record one durable fact worth remembering across sessions. Record "
-            "only what the text states, never what you infer. Call once per "
-            "fact. If the text contains no durable fact, make no call."
+            "Record every durable fact worth remembering across sessions. "
+            "Record only what the text states, never what you infer. Put one "
+            "object in `facts` for each fact; use an empty list when the text "
+            "contains no durable fact."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "statement": {
-                    "type": "string",
-                    "description": "One self-contained sentence stating the fact.",
-                },
-                "subject": {"type": "string", "description": "What the fact is about."},
-                "predicate": {
-                    "type": "string",
-                    "description": "Snake_case relation, e.g. deploy_target.",
-                },
-                "object": {"type": "string", "description": "The value or target."},
-                "confidence": {
-                    "type": "number",
-                    "description": "0 to 1: how sure the text states this outright.",
-                },
-                "contradicts": {
-                    "type": "integer",
-                    "description": "Existing fact id this one conflicts with, if known.",
+                # Kept at the top level for callers that still submit a single
+                # fact; the preferred, multi-fact shape is the `facts` array.
+                **FACT_PROPERTIES,
+                "facts": {
+                    "type": "array",
+                    "items": fact_schema,
+                    "description": "Every durable fact stated in the text.",
                 },
             },
-            "required": ["statement", "subject", "predicate", "object", "confidence"],
+            "required": ["facts"],
         },
     }
 
@@ -148,13 +165,34 @@ def extract(turns: list[Turn], model: Extractor) -> list[ExtractedFact]:
 
     calls = model.call({TOOL_NAME: build_tool_schema()}, _render_prompt(turns)) or []
 
-    facts: list[ExtractedFact] = []
+    arguments_list: list[dict] = []
     for call in calls:
         if not isinstance(call, dict):
             continue
         arguments = call.get("arguments")
         if not isinstance(arguments, dict):
             continue
+        # A single call may carry every fact in an array (commonly `facts`);
+        # older callers may hand back one flat fact object or a bare list.
+        if isinstance(arguments, list):
+            for item in arguments:
+                if isinstance(item, dict):
+                    arguments_list.append(item)
+            continue
+        expanded = False
+        for key in ("facts", "items", "records", "memories", "entries"):
+            value = arguments.get(key)
+            if isinstance(value, list):
+                for item in value:
+                    if isinstance(item, dict):
+                        arguments_list.append(item)
+                expanded = True
+                break
+        if not expanded:
+            arguments_list.append(arguments)
+
+    facts: list[ExtractedFact] = []
+    for arguments in arguments_list:
         try:
             facts.append(_validate(arguments))
         except (KeyError, TypeError, ValueError):
