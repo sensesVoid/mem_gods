@@ -88,3 +88,19 @@ def test_stop_with_model_extracts_fact(seeded_scope, transcript, stub_model):
     finally:
         conn.close()
     assert found == 1
+
+
+def test_stop_with_model_extracts_every_fact(seeded_scope, transcript):
+    import conftest
+
+    model = conftest.StubModel([conftest.FACT_CALL, conftest.FACT_CALL])
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript),
+            "cwd": str(seeded_scope), "session_id": "s1"}, model=model)
+    conn = open_db(Path(seeded_scope))
+    try:
+        found = conn.execute(
+            "SELECT count(*) FROM fact WHERE statement='deploy target is fly.io'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert found == 2
