@@ -2,6 +2,7 @@
 
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from sqac.format import CartridgeHeader, Entry, write_cartridge
@@ -152,6 +153,12 @@ def transcript(tmp_path):
         encoding="utf-8",
     )
     return path
+
+
+@pytest.fixture
+def seeded_scope(seeded):
+    """The seeded scope as a directory the hook can open itself."""
+    return Path(seeded[2])
 
 
 @pytest.fixture

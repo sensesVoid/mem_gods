@@ -91,6 +91,13 @@ CREATE TABLE IF NOT EXISTS job (
   done_at    INTEGER
 );
 
+-- How far the extractor has consumed each transcript.
+CREATE TABLE IF NOT EXISTS cursor (
+  path       TEXT PRIMARY KEY,
+  offset     INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 -- Idempotent import: one row per cartridge entry already materialised.
 CREATE TABLE IF NOT EXISTS imported (
   mem_id      TEXT PRIMARY KEY,

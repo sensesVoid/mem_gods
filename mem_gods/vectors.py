@@ -17,6 +17,7 @@ VECTOR_BYTES = 128
 DIMS = VECTOR_BYTES * 8
 SEED = "sqac-v1"
 NGRAM = 3
+ENC_VER = 1  # bumping this invalidates exactly one rebuild
 
 try:  # the SIMD build ships with sqac; keep a pure-Python path when it does not
     from sqac import _simd
