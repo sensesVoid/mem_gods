@@ -100,6 +100,46 @@ def pair(tmp_path):
     conn.close()
 
 
+class StubModel:
+    """Stands in for a tool-calling extractor; records what it was asked."""
+
+    def __init__(self, replies):
+        self.replies = replies
+        self.calls = []
+
+    def call(self, tools, prompt):
+        self.calls.append((tools, prompt))
+        return self.replies
+
+
+FACT_CALL = {
+    "name": "remember_fact",
+    "arguments": {
+        "statement": "deploy target is fly.io",
+        "subject": "deploy target",
+        "predicate": "deploy_target",
+        "object": "fly.io",
+        "confidence": 0.92,
+    },
+}
+
+
+@pytest.fixture
+def stub_model():
+    return StubModel([FACT_CALL])
+
+
+@pytest.fixture
+def stub_model_refusing():
+    """Returns nothing rather than guessing — the extractor's defined silence."""
+    return StubModel([])
+
+
+@pytest.fixture
+def stub_model_bad_args():
+    return StubModel([{"name": "remember_fact", "arguments": {"statement": 42}}])
+
+
 @pytest.fixture
 def transcript(tmp_path):
     """A two-line JSONL transcript, as a harness writes it."""

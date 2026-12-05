@@ -1,0 +1,128 @@
+"""Schema-constrained fact extraction.
+
+The model fills one tool schema and is free to return nothing. Arguments are
+validated here rather than trusted, because a hallucinated shape must not reach
+the fact table, and an empty list is a legitimate answer the system respects.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+from mem_gods.transcript import Turn
+
+TOOL_NAME = "remember_fact"
+MAX_PROMPT_CHARS = 12_000
+
+
+@dataclass(frozen=True)
+class ExtractedFact:
+    statement: str
+    subject: str
+    predicate: str
+    object: str
+    confidence: float
+    contradicts: int | None = None
+
+
+class Extractor(Protocol):
+    def call(self, tools: dict, prompt: str) -> list[dict]:
+        """Ask the model to call a tool; return the calls it made."""
+
+
+def build_tool_schema() -> dict:
+    return {
+        "name": TOOL_NAME,
+        "description": (
+            "Record one durable fact worth remembering across sessions. "
+            "Call once per fact. If the text contains no durable fact, make no call."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "statement": {
+                    "type": "string",
+                    "description": "One self-contained sentence stating the fact.",
+                },
+                "subject": {"type": "string", "description": "What the fact is about."},
+                "predicate": {
+                    "type": "string",
+                    "description": "Snake_case relation, e.g. deploy_target.",
+                },
+                "object": {"type": "string", "description": "The value or target."},
+                "confidence": {
+                    "type": "number",
+                    "description": "0 to 1: how sure the text states this outright.",
+                },
+                "contradicts": {
+                    "type": "integer",
+                    "description": "Existing fact id this one conflicts with, if known.",
+                },
+            },
+            "required": ["statement", "subject", "predicate", "object", "confidence"],
+        },
+    }
+
+
+def _render_prompt(turns: list[Turn]) -> str:
+    body = "\n".join(f"{turn.role}: {turn.text}" for turn in turns)
+    return (
+        "Extract durable facts from this conversation excerpt. Record only what "
+        "is stated, never what you infer.\n\n" + body
+    )[:MAX_PROMPT_CHARS]
+
+
+def _validate(arguments: dict) -> ExtractedFact:
+    statement = arguments["statement"]
+    subject = arguments["subject"]
+    predicate = arguments["predicate"]
+    obj = arguments["object"]
+    confidence = arguments["confidence"]
+
+    for name, value in (
+        ("statement", statement), ("subject", subject),
+        ("predicate", predicate), ("object", obj),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be a non-empty string")
+
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        raise ValueError("confidence must be a number")
+    if not 0.0 <= float(confidence) <= 1.0:
+        raise ValueError("confidence must be between 0 and 1")
+
+    contradicts = arguments.get("contradicts")
+    if contradicts is not None:
+        if isinstance(contradicts, bool) or not isinstance(contradicts, int):
+            raise ValueError("contradicts must be an integer fact id")
+
+    return ExtractedFact(
+        statement=statement.strip(),
+        subject=subject.strip(),
+        predicate=predicate.strip(),
+        object=obj.strip(),
+        confidence=float(confidence),
+        contradicts=contradicts,
+    )
+
+
+def extract(turns: list[Turn], model: Extractor) -> list[ExtractedFact]:
+    """One model call; every returned call becomes a fact or is dropped."""
+    if not turns:
+        return []
+
+    calls = model.call({TOOL_NAME: build_tool_schema()}, _render_prompt(turns)) or []
+
+    facts: list[ExtractedFact] = []
+    for call in calls:
+        if not isinstance(call, dict):
+            continue
+        arguments = call.get("arguments")
+        if not isinstance(arguments, dict):
+            continue
+        try:
+            facts.append(_validate(arguments))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return facts
