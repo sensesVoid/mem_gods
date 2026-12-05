@@ -98,3 +98,15 @@ def pair(tmp_path):
     add(2, "The deploy target is production.")
     yield FactPair(conn, 1, 2)
     conn.close()
+
+
+@pytest.fixture
+def transcript(tmp_path):
+    """A two-line JSONL transcript, as a harness writes it."""
+    path = tmp_path / "transcript.jsonl"
+    path.write_text(
+        '{"role":"user","content":"hello","ts":1000}\n'
+        '{"role":"assistant","content":"hi","ts":1001}\n',
+        encoding="utf-8",
+    )
+    return path
