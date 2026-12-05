@@ -1,0 +1,102 @@
+-- mem_gods schema, version 1.
+-- Verbatim from docs/superpowers/specs/2026-12-05-mem-gods-design.md §5.6,
+-- with IF NOT EXISTS added so open is idempotent.
+
+CREATE TABLE IF NOT EXISTS episode (
+  id          INTEGER PRIMARY KEY,
+  scope       TEXT    NOT NULL,
+  session     TEXT    NOT NULL,
+  created_at  INTEGER NOT NULL,          -- unix ms, also the rowid ordering
+  role        TEXT,
+  kind        TEXT,                      -- turn | tool | precompact
+  raw         TEXT    NOT NULL,          -- immutable
+  enc_ver     INTEGER NOT NULL,
+  deleted_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS episode_time ON episode(scope, created_at);
+
+CREATE TABLE IF NOT EXISTS fact (
+  id          INTEGER PRIMARY KEY,
+  episode_id  INTEGER REFERENCES episode(id),
+  statement   TEXT    NOT NULL,          -- distilled, retrievable
+  subject     TEXT,
+  predicate   TEXT,
+  object      TEXT,
+  kind        TEXT    NOT NULL DEFAULT 'fact',
+  salience    REAL,
+  utility     REAL    NOT NULL DEFAULT 0,
+  valid_from  INTEGER NOT NULL,          -- when it became true
+  valid_to    INTEGER,                   -- NULL = still true
+  tx_from     INTEGER NOT NULL,          -- when we started believing it
+  tx_to       INTEGER,                   -- NULL = current belief
+  contradicts INTEGER,                   -- fact id this one conflicts with
+  superseded_by INTEGER,                 -- fact id that replaced this belief
+  enc_ver     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS fact_by_time ON fact(valid_to, tx_to);
+CREATE INDEX IF NOT EXISTS fact_entity ON fact(subject, predicate);
+
+CREATE TABLE IF NOT EXISTS skill (
+  id               INTEGER PRIMARY KEY,
+  name             TEXT NOT NULL,
+  body             TEXT NOT NULL,        -- procedure only, no answer
+  pattern          TEXT,                 -- 'operator' | 'procedure' | ...
+  trigger_keys     TEXT NOT NULL,        -- JSON array; source of the hypervector
+  confidence_floor REAL NOT NULL DEFAULT 0.60,
+  version          INTEGER NOT NULL,
+  retired_at       INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS task (
+  id         INTEGER PRIMARY KEY,
+  scope      TEXT NOT NULL,
+  title      TEXT NOT NULL,
+  body       TEXT,
+  status     TEXT NOT NULL DEFAULT 'open',   -- open | done | archived
+  priority   INTEGER,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_state (
+  scope      TEXT NOT NULL,
+  section    TEXT NOT NULL,              -- identity|instruction|preference|goal|decision|note
+  key        TEXT NOT NULL DEFAULT '',
+  body       TEXT,
+  priority   INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (scope, section, key)
+);
+
+CREATE TABLE IF NOT EXISTS tension (
+  id         INTEGER PRIMARY KEY,
+  scope      TEXT NOT NULL,
+  fact_a     INTEGER NOT NULL,           -- existing belief
+  fact_b     INTEGER NOT NULL,           -- candidate challenge
+  confidence REAL NOT NULL,              -- extractor's contradiction score
+  status     TEXT NOT NULL DEFAULT 'open',  -- open | merged | dismissed
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER
+);
+
+-- Current belief: exactly the rows no later observation has retired.
+CREATE VIEW IF NOT EXISTS fact_current AS
+  SELECT * FROM fact WHERE tx_to IS NULL;
+
+CREATE TABLE IF NOT EXISTS job (
+  id         INTEGER PRIMARY KEY,
+  kind       TEXT NOT NULL,              -- extract | embed | supersede | reembed
+  payload    TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  done_at    INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS delivery (
+  turn_id             INTEGER NOT NULL,
+  tier                TEXT NOT NULL,     -- T0 | T1 | T2
+  item_kind           TEXT NOT NULL,
+  item_id             INTEGER NOT NULL,
+  rank                INTEGER,
+  tokens              INTEGER,
+  utility_at_delivery REAL
+);
