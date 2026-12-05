@@ -4,6 +4,8 @@ import subprocess
 from dataclasses import dataclass
 
 import pytest
+from sqac.format import CartridgeHeader, Entry, write_cartridge
+from sqac.store import KIND_FACT, KIND_SKILL, KIND_TURN
 
 from mem_gods.db import SCHEMA_VERSION, open_db
 from mem_gods.vectors import VectorStore, encode_text
@@ -149,4 +151,51 @@ def transcript(tmp_path):
         '{"role":"assistant","content":"hi","ts":1001}\n',
         encoding="utf-8",
     )
+    return path
+
+
+@pytest.fixture
+def tmp_db(tmp_path):
+    """An open scope as (connection, vector store), for importer tests."""
+    scope_dir = tmp_path / "scope"
+    conn = open_db(scope_dir)
+    yield conn, VectorStore(scope_dir / "vectors.bin")
+    conn.close()
+
+
+def _cartridge_entry(kind, content, mem_id):
+    return Entry(
+        key_bits=bytearray(128),
+        payload={
+            "content": content,
+            "key_norm": content.lower(),
+            "meta": {"mem_id": mem_id},
+            "source": "fixture",
+            "kind": kind,
+            "trust": 0.9,
+        },
+        kind=kind,
+    )
+
+
+@pytest.fixture
+def cartridge_fixture(tmp_path):
+    """Two facts, one skill, one turn — the four importable kinds."""
+    path = tmp_path / "test.sqac"
+    write_cartridge(path, CartridgeHeader(name="test"), {}, [
+        _cartridge_entry(KIND_FACT, "Deploy target is staging.", "m1"),
+        _cartridge_entry(KIND_FACT, "Releases ship from main.", "m2"),
+        _cartridge_entry(KIND_SKILL, "Run make deploy.", "m3"),
+        _cartridge_entry(KIND_TURN, "user asked about deploy", "m4"),
+    ])
+    return path
+
+
+@pytest.fixture
+def vault_fixture(tmp_path):
+    path = tmp_path / "vault.sqac"
+    header = CartridgeHeader(name="vault", extra={"store_type": "vault"})
+    write_cartridge(path, header, {}, [
+        _cartridge_entry(KIND_FACT, "Secret rotation window is Tuesday.", "v1"),
+    ])
     return path

@@ -91,6 +91,14 @@ CREATE TABLE IF NOT EXISTS job (
   done_at    INTEGER
 );
 
+-- Idempotent import: one row per cartridge entry already materialised.
+CREATE TABLE IF NOT EXISTS imported (
+  mem_id      TEXT PRIMARY KEY,
+  table_name  TEXT    NOT NULL,
+  row_id      INTEGER NOT NULL,
+  imported_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS delivery (
   turn_id             TEXT    NOT NULL,  -- session-qualified turn, e.g. 's1:3'
   tier                TEXT NOT NULL,     -- T0 | T1 | T2
