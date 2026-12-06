@@ -54,7 +54,7 @@ def estimate_tokens(text: str) -> int:
 
 
 _SKILL_REF = re.compile(r"\bskills?\s*#?\s*(\d+)\b", re.IGNORECASE)
-_WORD = re.compile(r"[a-z0-9][a-z0-9_+.-]*")
+_WORD = re.compile(r"[a-z0-9]+")
 
 
 def _skill_refs(query: str) -> list[int]:
@@ -62,17 +62,19 @@ def _skill_refs(query: str) -> list[int]:
     return [int(m) for m in _SKILL_REF.findall(query)]
 
 
-def _phrase_in(key: str, query: str) -> bool:
+def _words(text: str) -> set[str]:
+    return set(_WORD.findall(text.lower()))
+
+
+def _phrase_in(key: str, query_words: set[str]) -> bool:
     """Whole-word match, so ``release`` does not fire on ``released``.
 
     Substring matching is what turned a targeted trigger into a skill that
-    injected itself on unrelated turns.
+    injected itself on unrelated turns. Every word of the key must be present,
+    which also makes a multi-word key more specific than a single one.
     """
-    words = [w for w in _WORD.findall(key.lower()) if len(w) >= 3]
-    if not words:
-        return False
-    pattern = r"\b" + r"[\s_-]+".join(re.escape(w) for w in words) + r"\b"
-    return re.search(pattern, query.lower()) is not None
+    parts = [w for w in _WORD.findall(key.lower()) if len(w) >= 3]
+    return bool(parts) and all(part in query_words for part in parts)
 
 
 def _clip(text: str, max_tokens: int) -> str:
@@ -172,19 +174,25 @@ def _t1(conn, vectors, query: str, budget_tokens: int) -> list[Hit]:
     # 2. At most one implicit skill: the best whole-word trigger match. An
     #    unasked skill stays out of the packet entirely; there is no catalog
     #    to browse, which is the point.
+    words = _words(query)
     candidates: list[tuple[int, int, str]] = []
-    for skill_id, name, body, trigger_keys in conn.execute(
+    for row in conn.execute(
         "SELECT id, name, body, trigger_keys FROM skill WHERE retired_at IS NULL"
     ):
+        skill_id = row["id"]
         if skill_id in requested:
             continue
         try:
-            keys = json.loads(trigger_keys or "[]")
+            keys = json.loads(row["trigger_keys"] or "[]")
         except (TypeError, ValueError):
             keys = []  # a malformed row must not break the turn
-        best = max((len(str(k)) for k in keys if _phrase_in(str(k), query)), default=0)
+        body = row["body"] or row["name"]
+        best = max(
+            (len(str(k)) for k in [*keys, row["name"]] if _phrase_in(str(k), words)),
+            default=0,
+        )
         if best:
-            candidates.append((best, skill_id, body or name))
+            candidates.append((best, skill_id, body))
 
     candidates.sort(key=lambda c: (-c[0], c[1]))
     for _length, skill_id, body in candidates[:SKILL_LIMIT]:

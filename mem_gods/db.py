@@ -6,7 +6,9 @@ The scope directory holds ``memory.db`` (SQLite, WAL) and, once Task 3 lands,
 
 from __future__ import annotations
 
+import os
 import sqlite3
+from contextlib import suppress
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -100,4 +102,19 @@ def open_db(scope_dir: Path) -> sqlite3.Connection:
 
     check_wal_supported(conn, path)
     init_schema(conn)
+    _restrict_permissions(path)
     return conn
+
+
+def _restrict_permissions(path: Path) -> None:
+    """Owner-only, best effort: the database holds transcript text.
+
+    SQLite creates the file with the process umask (commonly 0644), which on a
+    shared machine lets another local user read everything memory has stored.
+    Windows inherits per-user ACLs, so this only matters on POSIX.
+    """
+    if os.name == "nt":
+        return
+    for candidate in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+        with suppress(OSError):
+            os.chmod(candidate, 0o600)

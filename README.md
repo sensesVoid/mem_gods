@@ -96,6 +96,22 @@ for h in hits:
 The hook runs on `Stop` events and writes durable facts automatically — no manual
 `remember()` calls needed.
 
+### Skills
+
+Skills are never catalogued into the prompt. A turn receives a skill body only
+when the task asks for it: by id (`follow skill 12 for this`) or because the
+skill's name or trigger keys appear as whole words in the prompt. At most one
+triggered skill is sent per turn, capped at 200 tokens (400 for an explicit id),
+and a long procedure is cut on a line boundary and marked `[truncated]` rather
+than crowding out the facts.
+
+When a skill does not reach the turn, the id query works from the shell:
+
+```bash
+mem-gods skill        # list ids and names
+mem-gods skill 12     # print that skill's full body
+```
+
 ## Architecture
 
 Single build: a Rust binary (`mem-gods-hook`) that opens the SQLite store

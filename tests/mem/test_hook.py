@@ -405,3 +405,88 @@ def test_session_start_stops_draining_when_the_budget_is_spent(tmp_path, monkeyp
         ).fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def test_a_prompt_naming_a_skill_id_injects_that_body(seeded_scope):
+    conn = open_db(Path(seeded_scope))
+    try:
+        conn.execute(
+            "INSERT INTO skill (name, body, pattern, trigger_keys, version)"
+            " VALUES (?,?,?,?,?)",
+            ("Rollback", "Run the rollback, then page the on-call.", "procedure",
+             '["unrelated-trigger"]', 1),
+        )
+        skill_id = conn.execute("SELECT max(id) FROM skill").fetchone()[0]
+    finally:
+        conn.close()
+
+    out = handle({
+        "hook_event_name": "UserPromptSubmit",
+        "cwd": str(seeded_scope),
+        "session_id": "s1",
+        "prompt": f"follow skill {skill_id} for this incident",
+    })
+
+    packet = out["hookSpecificOutput"]["additionalContext"]
+    assert "Run the rollback, then page the on-call." in packet
+
+
+def test_turn_ids_stay_distinct_when_a_session_id_has_like_wildcards(seeded_scope):
+    """``a%b`` and ``aXb`` must not count each other's turns."""
+    event = {"hook_event_name": "UserPromptSubmit", "cwd": str(seeded_scope),
+             "prompt": "deploy target"}
+    handle({**event, "session_id": "aXb"})
+    handle({**event, "session_id": "a%b"})
+
+    conn = open_db(Path(seeded_scope))
+    try:
+        ids = [r[0] for r in conn.execute("SELECT DISTINCT turn_id FROM delivery")]
+    finally:
+        conn.close()
+    assert "a%b:1" in ids  # not "a%b:2" from counting aXb's turn
+
+
+def test_an_abandoned_job_is_retried_once_the_cooldown_passes(tmp_path, capsys):
+    import conftest
+
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text('{"role":"user","content":"hello","ts":1}\n', encoding="utf-8")
+    scope = tmp_path / "scope"
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript),
+            "cwd": str(scope)})
+
+    class Broken:
+        def call(self, tools, prompt):
+            raise RuntimeError("engine exploded")
+
+    for _ in range(hook_module.JOB_MAX_ATTEMPTS):
+        handle({"hook_event_name": "SessionStart", "cwd": str(scope)}, model=Broken())
+    capsys.readouterr()
+
+    # Nothing happens while the window is closed...
+    calls = []
+
+    class Counting:
+        def call(self, tools, prompt):
+            calls.append(prompt)
+            return []
+
+    handle({"hook_event_name": "SessionStart", "cwd": str(scope)}, model=Counting())
+    assert calls == []
+
+    # ...and the work resumes once it opens, without anyone running a command.
+    conn = open_db(scope)
+    try:
+        conn.execute("UPDATE meta SET value='0' WHERE key LIKE 'extract.revive:%'")
+    finally:
+        conn.close()
+
+    handle({"hook_event_name": "SessionStart", "cwd": str(scope)},
+           model=conftest.StubModel([conftest.FACT_CALL]))
+
+    conn = open_db(scope)
+    try:
+        job = conn.execute("SELECT attempts, done_at FROM job").fetchone()
+        assert job["done_at"] is not None
+    finally:
+        conn.close()

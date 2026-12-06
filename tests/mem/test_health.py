@@ -79,3 +79,29 @@ def test_a_job_that_finished_or_still_has_attempts_is_not_reported(tmp_path):
 
     assert not any("gave up" in p for p in problems(conn, scope))
     conn.close()
+
+
+def test_unread_episodes_are_reported(tmp_path):
+    scope = tmp_path / "scope"
+    conn = open_db(scope)
+    conn.execute(
+        "INSERT INTO episode (scope, session, created_at, role, kind, raw, enc_ver)"
+        " VALUES (?,?,?,?,?,?,?)",
+        (str(scope), "s1", 1, "user", "turn", "hello", 1),
+    )
+
+    assert any("not extracted yet" in p for p in problems(conn, scope))
+    conn.close()
+
+
+def test_consumed_episodes_are_not_reported(tmp_path):
+    scope = tmp_path / "scope"
+    conn = open_db(scope)
+    conn.execute(
+        "INSERT INTO episode (scope, session, created_at, role, kind, raw, enc_ver,"
+        " consumed_at) VALUES (?,?,?,?,?,?,?,?)",
+        (str(scope), "s1", 1, "user", "turn", "hello", 1, 2),
+    )
+
+    assert problems(conn, scope) == []
+    conn.close()

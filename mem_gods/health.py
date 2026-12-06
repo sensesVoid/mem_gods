@@ -43,8 +43,23 @@ def problems(conn: sqlite3.Connection, scope_dir: Path) -> list[str]:
         more = "+" if abandoned >= PROBE_CAP else ""
         out.append(
             f"{abandoned}{more} queued extraction(s) gave up after "
-            f"{JOB_MAX_ATTEMPTS} attempts; those episodes stay unread and a new "
-            "Stop queues them again"
+            f"{JOB_MAX_ATTEMPTS} attempts; those episodes stay unread until "
+            "the retry window reopens (checked at session start)"
+        )
+
+    # Episodes are the raw fuel for extraction. Unread ones are normal after a
+    # backlog, but they are invisible everywhere else, so say how many there are
+    # instead of letting a stalled pipeline look like an empty memory.
+    unread = conn.execute(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM episode"
+        " WHERE consumed_at IS NULL LIMIT ?)",
+        (PROBE_CAP,),
+    ).fetchone()[0]
+    if unread:
+        more = "+" if unread >= PROBE_CAP else ""
+        out.append(
+            f"{unread}{more} episode(s) are not extracted yet "
+            "(SessionStart retries one queued batch; the next Stop picks up the rest)"
         )
 
     sidecar = Path(scope_dir) / "vectors.bin"

@@ -9,6 +9,7 @@ any legacy reader. Both are derived from the statements, so it is safe to rerun.
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from mem_gods.db import open_db
@@ -50,8 +51,44 @@ def compact(scope_dir: Path) -> dict:
         conn.close()
 
 
+def _skill(scope: Path, skill_id: int | None) -> int:
+    """The id query, on the command line.
+
+    ``mem-gods skill`` lists what exists so a task can name one; ``mem-gods
+    skill 7`` prints the whole body, which is how a turn that got a truncated
+    injection reads the rest without loading every skill.
+    """
+    conn = open_db(Path(scope))
+    try:
+        if skill_id is None:
+            rows = conn.execute(
+                "SELECT id, name FROM skill WHERE retired_at IS NULL ORDER BY id"
+            ).fetchall()
+            if not rows:
+                print("mem-gods: no skills stored for this scope")
+                return 0
+            for row in rows:
+                print(f"{row['id']}\t{row['name']}")
+            return 0
+
+        row = conn.execute(
+            "SELECT id, name, body FROM skill WHERE id=? AND retired_at IS NULL",
+            (skill_id,),
+        ).fetchone()
+        if row is None:
+            print(f"mem-gods: no live skill {skill_id}", file=sys.stderr)
+            return 1
+        print(row["body"] or row["name"])
+        return 0
+    finally:
+        conn.close()
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="mem-gods")
+    parser = argparse.ArgumentParser(
+        prog="mem-gods",
+        description="memory that arrives through hooks; skills are pulled by id",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_install = sub.add_parser(
@@ -68,6 +105,23 @@ def main(argv: list[str] | None = None) -> int:
         "compact", help="backfill row vectors and rebuild vectors.bin (offline ops)"
     )
     p_compact.add_argument(
+        "--scope",
+        type=Path,
+        default=None,
+        help="scope directory (default: resolved from the current directory)",
+    )
+
+    p_skill = sub.add_parser(
+        "skill", help="list skill ids, or print one skill's body by id"
+    )
+    p_skill.add_argument(
+        "id",
+        nargs="?",
+        type=int,
+        default=None,
+        help="skill id to print (omit to list ids and names)",
+    )
+    p_skill.add_argument(
         "--scope",
         type=Path,
         default=None,
@@ -99,6 +153,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"mem-gods: hooks {state} {report['settings']}{detail}")
         print("mem-gods: ready - start a new session; no other setup to remember")
         return 0
+
+    if args.command == "skill":
+        scope = args.scope.expanduser() if args.scope else resolve_scope(Path.cwd())
+        return _skill(scope, args.id)
 
     if args.command == "compact":
         scope = args.scope.expanduser() if args.scope else resolve_scope(Path.cwd())

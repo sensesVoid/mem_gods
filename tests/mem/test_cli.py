@@ -49,3 +49,31 @@ def test_compact_is_idempotent(tmp_path):
     _seed(scope)
     compact(scope)
     assert compact(scope)["backfilled"] == 0
+
+
+def test_skill_lists_ids_and_prints_a_body(tmp_path, capsys):
+    from mem_gods.cli import main
+
+    scope = tmp_path / "scope"
+    conn = open_db(scope)
+    conn.execute(
+        "INSERT INTO skill (name, body, pattern, trigger_keys, version)"
+        " VALUES (?,?,?,?,?)",
+        ("Deploy procedure", "Run make deploy.\nThen watch.", "procedure", '["deploy"]', 1),
+    )
+    conn.execute(
+        "INSERT INTO skill (name, body, pattern, trigger_keys, version, retired_at)"
+        " VALUES (?,?,?,?,?,?)",
+        ("Old", "gone", "procedure", '["old"]', 1, 5),
+    )
+    conn.close()
+
+    assert main(["skill", "--scope", str(scope)]) == 0
+    listing = capsys.readouterr().out
+    assert "Deploy procedure" in listing
+    assert "Old" not in listing  # retired skills are not offered
+
+    assert main(["skill", "1", "--scope", str(scope)]) == 0
+    assert capsys.readouterr().out == "Run make deploy.\nThen watch.\n"
+
+    assert main(["skill", "99", "--scope", str(scope)]) == 1

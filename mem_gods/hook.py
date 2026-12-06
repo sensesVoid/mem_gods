@@ -103,9 +103,12 @@ def _append_episodes(conn, scope: str, event: dict, now: int) -> int:
 
 
 def _next_turn_id(conn, session: str) -> str:
+    # substr, not LIKE: a session id containing % or _ would make the pattern
+    # match other turns and hand two turns the same id.
+    prefix = f"{session}:"
     row = conn.execute(
-        "SELECT count(DISTINCT turn_id) FROM delivery WHERE turn_id LIKE ?",
-        (f"{session}:%",),
+        "SELECT count(DISTINCT turn_id) FROM delivery WHERE substr(turn_id, 1, ?) = ?",
+        (len(prefix), prefix),
     ).fetchone()
     return f"{session}:{int(row[0]) + 1}"
 
@@ -221,8 +224,49 @@ def _pending_extract_job(conn):
     ).fetchone()
 
 
+REVIVE_COOLDOWN_MS = 6 * 60 * 60 * 1000
+
+
+def _mark_revive_window(conn, job_id: int, now: int) -> None:
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?,?)"
+        " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (f"extract.revive:{job_id}", str(now)),
+    )
+
+
+def _revive_abandoned_job(conn, now: int):
+    """Requeue the oldest exhausted job, at most once per cooldown.
+
+    Without this an abandoned job is a dead end: the health probe says the
+    episodes stay unread, but nothing ever retries them. Reviving it lets a
+    transient breakage heal on its own, while the cooldown keeps a permanently
+    broken extractor to one failing model call every six hours instead of one
+    on every session start.
+    """
+    row = conn.execute(
+        "SELECT id FROM job WHERE kind='extract' AND done_at IS NULL"
+        " AND attempts >= ? ORDER BY created_at, id LIMIT 1",
+        (JOB_MAX_ATTEMPTS,),
+    ).fetchone()
+    if row is None:
+        return None
+
+    key = f"extract.revive:{row['id']}"
+    last = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    if last is not None:
+        with suppress(ValueError):
+            if now - int(last[0]) < REVIVE_COOLDOWN_MS:
+                return None
+
+    conn.execute("UPDATE job SET attempts=0 WHERE id=?", (row["id"],))
+    _mark_revive_window(conn, row["id"], now)
+    return {"id": row["id"], "attempts": 0}
+
+
 def _drain_extract_jobs(conn, scope: str, vectors, now: int, model=None) -> int:
-    """Retry one queued extraction. Runs on ``SessionStart``.
+    """Retry one queued extraction. Runs on ``SessionStart``. An exhausted job
+    is revived on a cooldown, so a fixed extractor picks the work back up.
 
     A failed Stop is followed by a new session, so ``SessionStart`` is the one
     event that is guaranteed to come around again: it is where queued work is
@@ -236,7 +280,9 @@ def _drain_extract_jobs(conn, scope: str, vectors, now: int, model=None) -> int:
     """
     job = _pending_extract_job(conn)
     if job is None:
-        return 0
+        job = _revive_abandoned_job(conn, now)
+        if job is None:
+            return 0
 
     if model is None:
         model = _needle_extractor()
@@ -253,6 +299,11 @@ def _drain_extract_jobs(conn, scope: str, vectors, now: int, model=None) -> int:
         conn.execute(
             "UPDATE job SET attempts=? WHERE id=?", (attempts, job["id"])
         )
+        if attempts >= JOB_MAX_ATTEMPTS:
+            # Anchor the retry window at the moment it gave up, not at the
+            # first session that notices: otherwise the very next session
+            # revives it immediately and the cooldown means nothing.
+            _mark_revive_window(conn, job["id"], now)
         verdict = "abandoned" if attempts >= JOB_MAX_ATTEMPTS else "will retry"
         print(
             f"mem_gods: queued extraction failed ({exc}); attempt {attempts}"

@@ -44,13 +44,20 @@ def _scope_of(conn, fact_id: int) -> str:
 
 
 def _transaction(conn, statements) -> None:
-    """Run the statements as one unit, rolling back on any failure."""
-    conn.execute("BEGIN IMMEDIATE")
+    """Run the statements as one unit, rolling back on any failure.
+
+    A savepoint, not BEGIN IMMEDIATE: a correction can be recorded while the
+    caller already holds a transaction (the extractor writes several facts in
+    one unit), and BEGIN inside BEGIN is a hard error that would lose the
+    correction. Savepoints nest; the outermost owner still commits.
+    """
+    conn.execute("SAVEPOINT correction")
     try:
         statements()
-        conn.execute("COMMIT")
+        conn.execute("RELEASE correction")
     except BaseException:
-        conn.execute("ROLLBACK")
+        conn.execute("ROLLBACK TO correction")
+        conn.execute("RELEASE correction")
         raise
 
 

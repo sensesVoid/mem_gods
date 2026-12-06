@@ -6,6 +6,12 @@ use std::collections::HashMap;
 pub const TIER_BUDGETS_T0: usize = 200;
 pub const TIER_BUDGETS_T1: usize = 800;
 pub const RERANK_LIMIT: usize = 256;
+// Must stay in step with mem_gods/recall.py: the two read paths are supposed to
+// deliver the same packet.
+pub const SKILL_BODY_TOKENS: usize = 200;
+pub const SKILL_ID_TOKENS: usize = 400;
+pub const SKILL_LIMIT: usize = 1;
+pub const SKILL_ID_LIMIT: usize = 2;
 pub const SECTION_ORDER: [&str; 6] = [
     "identity",
     "instruction",
@@ -26,6 +32,85 @@ pub struct Hit {
 
 pub fn estimate_tokens(text: &str) -> usize {
     (text.chars().count() / 4).max(1)
+}
+
+fn words_of(text: &str) -> std::collections::HashSet<String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_ascii_lowercase())
+        .collect()
+}
+
+/// Every word of the key must appear, so ``release`` does not fire on
+/// ``released`` and a multi-word key is more specific than a single word.
+fn phrase_in(key: &str, words: &std::collections::HashSet<String>) -> bool {
+    let mut any = false;
+    for part in key.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if part.chars().count() < 3 {
+            continue;
+        }
+        any = true;
+        if !words.contains(&part.to_ascii_lowercase()) {
+            return false;
+        }
+    }
+    any
+}
+
+/// Skill ids the turn named outright (``skill 12``, ``skills #12``, ``skill#12``).
+fn skill_refs(query: &str) -> Vec<i64> {
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .map(|t| t.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '#'))
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_ascii_lowercase())
+        .collect();
+    let mut out: Vec<i64> = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = tokens[i].trim_start_matches('#');
+        if token == "skill" || token == "skills" {
+            if let Some(next) = tokens.get(i + 1) {
+                if let Ok(id) = next.trim_start_matches('#').parse::<i64>() {
+                    if !out.contains(&id) {
+                        out.push(id);
+                    }
+                    i += 1;
+                }
+            }
+        } else if let Some(rest) = token.strip_prefix("skill#") {
+            if let Ok(id) = rest.parse::<i64>() {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Cut on a line boundary so a partial step never reads as a whole one.
+fn clip(text: &str, max_tokens: usize) -> String {
+    if estimate_tokens(text) <= max_tokens {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let limit = (max_tokens * 4).min(chars.len());
+    let window = &chars[..limit];
+    let newline = window.iter().rposition(|c| *c == '\n');
+    let cut = match newline {
+        Some(i) if i >= limit / 2 => i,
+        _ => match window.iter().rposition(|c| *c == ' ') {
+            Some(i) if i > 0 => i,
+            _ => window.len(),
+        },
+    };
+    let mut out: String = chars[..cut].iter().collect();
+    let trimmed = out.trim_end().chars().count();
+    out = out.chars().take(trimmed).collect();
+    out.push_str("\n[truncated]");
+    out
 }
 
 fn section_rank(section: &str) -> usize {
@@ -175,7 +260,31 @@ pub fn t1(
     }
     hits.extend(fact_hits);
 
-    let lowered = query.to_lowercase();
+    // Skills are demand-injected: a turn that names an id gets that body, and
+    // otherwise at most one skill whose name or trigger matches as whole
+    // words. Nothing ever sends a catalog of skills.
+    let words = words_of(query);
+    let requested: Vec<i64> = skill_refs(query).into_iter().take(SKILL_ID_LIMIT).collect();
+    for skill_id in &requested {
+        let body: Option<String> = conn
+            .query_row(
+                "SELECT body FROM skill WHERE id=? AND retired_at IS NULL",
+                [skill_id],
+                |row| row.get(0),
+            )
+            .ok();
+        if let Some(body) = body {
+            let text = clip(&body, SKILL_ID_TOKENS);
+            hits.push(Hit {
+                kind: "skill",
+                id: *skill_id,
+                text: text.clone(),
+                score: 1.05,
+                tokens: estimate_tokens(&text),
+            });
+        }
+    }
+
     let mut stmt =
         conn.prepare("SELECT id, name, body, trigger_keys FROM skill WHERE retired_at IS NULL")?;
     let rows = stmt.query_map([], |row| {
@@ -186,24 +295,35 @@ pub fn t1(
             row.get::<_, Option<String>>(3)?,
         ))
     })?;
+    let mut candidates: Vec<(usize, i64, String)> = Vec::new();
     for row in rows {
         let (skill_id, name, body, trigger_keys) = row?;
+        if requested.contains(&skill_id) {
+            continue;
+        }
         let keys: Vec<String> =
             serde_json::from_str(trigger_keys.as_deref().unwrap_or("[]")).unwrap_or_default();
-        let matched: Vec<String> = keys
-            .into_iter()
-            .filter(|k| lowered.contains(&k.to_lowercase()))
-            .collect();
-        if !matched.is_empty() {
-            let text = body.unwrap_or(name);
-            hits.push(Hit {
-                kind: "skill",
-                id: skill_id,
-                text: text.clone(),
-                score: 1.0,
-                tokens: estimate_tokens(&text),
-            });
+        let best = keys
+            .iter()
+            .chain(std::iter::once(&name))
+            .filter(|k| phrase_in(k, &words))
+            .map(|k| k.chars().count())
+            .max()
+            .unwrap_or(0);
+        if best > 0 {
+            candidates.push((best, skill_id, body.unwrap_or(name)));
         }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, skill_id, body) in candidates.into_iter().take(SKILL_LIMIT) {
+        let text = clip(&body, SKILL_BODY_TOKENS);
+        hits.push(Hit {
+            kind: "skill",
+            id: skill_id,
+            text: text.clone(),
+            score: 1.0,
+            tokens: estimate_tokens(&text),
+        });
     }
 
     hits.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
@@ -248,6 +368,86 @@ mod tests {
                                        updated_at INTEGER);",
         ).unwrap();
         conn
+    }
+
+    fn skill_hits(hits: &[Hit]) -> Vec<&Hit> {
+        hits.iter().filter(|h| h.kind == "skill").collect()
+    }
+
+    #[test]
+    fn t1_injects_a_skill_named_by_id_without_any_trigger() {
+        let conn = seeded_conn();
+        conn.execute(
+            "INSERT INTO skill (id, name, body, trigger_keys) VALUES (7, 'rollback', 'Run the rollback.', '[\"zzz\"]')",
+            [],
+        )
+        .unwrap();
+        let dir = tempdir().unwrap();
+
+        let hits = t1(
+            &conn,
+            &VectorStore::new(dir.path()),
+            "follow skill 7 please",
+            800,
+        )
+        .unwrap();
+        let skills = skill_hits(&hits);
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].id, 7);
+        assert_eq!(skills[0].score, 1.05);
+    }
+
+    #[test]
+    fn t1_matches_a_trigger_only_as_a_whole_word() {
+        let conn = seeded_conn();
+        conn.execute(
+            "INSERT INTO skill (id, name, body, trigger_keys) VALUES (1, 'ship', 'Ship it.', '[\"release\"]')",
+            [],
+        )
+        .unwrap();
+        let dir = tempdir().unwrap();
+        let vectors = VectorStore::new(dir.path());
+
+        let released = t1(&conn, &vectors, "they prematurely released it", 800).unwrap();
+        assert!(skill_hits(&released).is_empty());
+
+        let releasing = t1(&conn, &vectors, "ready to release", 800).unwrap();
+        assert_eq!(skill_hits(&releasing).len(), 1);
+    }
+
+    #[test]
+    fn t1_sends_at_most_one_implicit_skill() {
+        let conn = seeded_conn();
+        for (id, name) in [
+            (1, "deploy checklist"),
+            (2, "deploy rollback"),
+            (3, "deploy hotfix"),
+        ] {
+            conn.execute(
+                "INSERT INTO skill (id, name, body, trigger_keys) VALUES (?,?,?,'[\"deploy\"]')",
+                rusqlite::params![id, name, format!("Body for {name}.")],
+            )
+            .unwrap();
+        }
+        let dir = tempdir().unwrap();
+
+        let hits = t1(&conn, &VectorStore::new(dir.path()), "deploy", 800).unwrap();
+        assert_eq!(skill_hits(&hits).len(), 1);
+    }
+
+    #[test]
+    fn clip_cuts_on_a_line_boundary_and_says_so() {
+        let body = (0..40)
+            .map(|i| format!("step {i}"))
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            );
+        let clipped = clip(&body, 5);
+        assert!(clipped.ends_with("[truncated]"));
+        assert!(clipped.lines().rev().nth(1).unwrap().starts_with("step "));
+        assert_eq!(clip("short", 10), "short");
     }
 
     #[test]

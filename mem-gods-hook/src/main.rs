@@ -27,6 +27,14 @@ fn main() {
         None => return,
     };
     if name != "SessionStart" && name != "UserPromptSubmit" {
+        // This binary is a read-only fast path. Extraction, retention and the
+        // extract-job drain only exist in the Python hook, so accepting these
+        // events silently would leave a scope that never learns anything.
+        eprintln!(
+            "mem-gods-hook: {name} needs the Python hook (`{0} -m mem_gods hook`); \
+             this binary only serves SessionStart and UserPromptSubmit",
+            std::env::var("MEM_GODS_PYTHON").unwrap_or_else(|_| "python".to_string())
+        );
         return;
     }
 

@@ -43,3 +43,19 @@ def test_older_timestamp_cannot_close_a_newer_belief(pair):
     with pytest.raises(ValueError):
         apply_correction(pair.conn, pair.old_id, pair.new_id, source="inferred",
                          confidence=0.9, now_ms=formed_at - 60_000)
+
+
+def test_a_correction_can_run_inside_the_callers_transaction(pair):
+    """The extractor writes a fact and its correction as one unit."""
+    pair.conn.execute("BEGIN IMMEDIATE")
+    try:
+        outcome = apply_correction(
+            pair.conn, pair.old_id, pair.new_id, source="inferred", confidence=0.9
+        )
+        pair.conn.execute("COMMIT")
+    except BaseException:
+        pair.conn.execute("ROLLBACK")
+        raise
+
+    assert outcome == "superseded"
+    assert get_fact(pair.conn, pair.old_id)["tx_to"] is not None
