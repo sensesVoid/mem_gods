@@ -5,3 +5,5 @@ __pycache__/
 target/
 *.egg-info/
 eval_drift_work/
+docs/
+.superpowers/
