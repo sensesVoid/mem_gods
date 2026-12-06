@@ -6,4 +6,8 @@ target/
 *.egg-info/
 eval_drift_work/
 docs/
-.superpowers/
+.venv/
+*.pyd
+*.so
+*.pdb
+mem_gods/_rust.*

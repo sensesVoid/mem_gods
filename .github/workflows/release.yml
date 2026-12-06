@@ -13,19 +13,14 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact: mem-gods-hook-linux-x86_64
           - os: ubuntu-latest
             target: aarch64-unknown-linux-gnu
-            artifact: mem-gods-hook-linux-aarch64
           - os: macos-latest
             target: x86_64-apple-darwin
-            artifact: mem-gods-hook-macos-x86_64
           - os: macos-latest
             target: aarch64-apple-darwin
-            artifact: mem-gods-hook-macos-aarch64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: mem-gods-hook-windows-x86_64.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,14 +28,18 @@ jobs:
         with:
           toolchain: "1.97.1"
           targets: ${{ matrix.target }}
-      - name: Build
-        run: cargo build --release --target ${{ matrix.target }} -p mem-gods-hook
-        working-directory: .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install maturin
+        run: pip install maturin
+      - name: Build wheel
+        run: maturin build --target ${{ matrix.target }}
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: target/${{ matrix.target }}/release/mem-gods-hook*
+          name: wheel-${{ matrix.target }}
+          path: target/wheels/*.whl
 
   release:
     needs: build
@@ -55,5 +54,5 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/**/*
+          files: artifacts/**/*.whl
           generate_release_notes: true

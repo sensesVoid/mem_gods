@@ -54,16 +54,17 @@ below. If you're a systems person, jump to [Architecture](#architecture).
 
 ## Quick start
 
-### Install
+### Install / build
 
-One build. One binary. Rust (SIMD).
+One build command. One artifact (a wheel with the Rust extension inside).
 
 ```bash
-# Build from source
-cargo build --release
+pip install maturin
+maturin build          # produces a wheel in target/wheels/
+pip install target/wheels/*.whl
 ```
 
-Or grab a prebuilt binary for your platform from the latest release:
+Or grab a prebuilt wheel for your platform from the latest release:
 
 - https://github.com/sensesVoid/mem_gods/releases
 

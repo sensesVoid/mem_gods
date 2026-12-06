@@ -7,6 +7,10 @@ edition = "2021"
 sha2 = "0.10"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde_json = "1"
+pyo3 = { version = "0.23", features = ["extension-module"], optional = true }
+
+[features]
+python = ["pyo3"]
 
 [dev-dependencies]
 tempfile = "3"
