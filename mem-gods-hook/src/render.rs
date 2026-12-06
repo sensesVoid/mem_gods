@@ -40,13 +40,25 @@ mod tests {
 
     #[test]
     fn a_budget_of_zero_renders_to_nothing() {
-        let hit = Hit { kind: "fact", id: 1, text: "x".into(), score: 1.0, tokens: 1 };
+        let hit = Hit {
+            kind: "fact",
+            id: 1,
+            text: "x".into(),
+            score: 1.0,
+            tokens: 1,
+        };
         assert_eq!(render_context(&[hit], 0), "");
     }
 
     #[test]
     fn an_overflowing_item_is_dropped_whole() {
-        let hit = |id: i64, text: &str| Hit { kind: "fact", id, text: text.into(), score: 1.0, tokens: 1 };
+        let hit = |id: i64, text: &str| Hit {
+            kind: "fact",
+            id,
+            text: text.into(),
+            score: 1.0,
+            tokens: 1,
+        };
         let out = render_context(&[hit(1, "one"), hit(2, &"x".repeat(400))], 300);
         assert!(out.contains("one"));
         assert!(!out.contains("xxxx"));

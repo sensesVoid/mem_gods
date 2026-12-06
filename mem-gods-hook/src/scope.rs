@@ -13,7 +13,13 @@ pub fn resolve_scope(cwd: &Path, override_dir: Option<&str>) -> PathBuf {
     }
 
     if let Ok(output) = Command::new("git")
-        .args(["-C", cwd.to_str().unwrap_or("."), "rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .args([
+            "-C",
+            cwd.to_str().unwrap_or("."),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ])
         .output()
     {
         if output.status.success() {

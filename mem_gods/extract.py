@@ -113,9 +113,8 @@ def _as_sentence(statement: str, subject: str, predicate: str, obj: str) -> str:
     # `statement` is the most reliable field (the key value); subject/object
     # are often noisy or hallucinated, so build the sentence from those two.
     subject_clean = subject.strip().replace("_", " ").lower()
-    value = statement.strip()
-    if subject_clean and value:
-        return f"{subject_clean} is {value}"
+    if subject_clean and statement:
+        return f"{subject_clean} is {statement}"
     return statement
 
 
@@ -149,14 +148,13 @@ def _validate(arguments: dict) -> ExtractedFact:
     statement = _as_sentence(statement, subject, predicate, obj)
 
     if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
-        raise ValueError("confidence must be a number")
+        raise ValueError("confidence must be a number")  # noqa: TRY004
     if not 0.0 <= float(confidence) <= 1.0:
         raise ValueError("confidence must be between 0 and 1")
 
     contradicts = arguments.get("contradicts")
-    if contradicts is not None:
-        if isinstance(contradicts, bool) or not isinstance(contradicts, int):
-            raise ValueError("contradicts must be an integer fact id")
+    if contradicts is not None and (isinstance(contradicts, bool) or not isinstance(contradicts, int)):
+        raise ValueError("contradicts must be an integer fact id")
 
     return ExtractedFact(
         statement=statement.strip(),

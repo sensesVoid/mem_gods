@@ -38,7 +38,10 @@ fn main() {
     let override_dir = env::var("CLAUDE_PROJECT_DIR").ok();
     let scope = resolve_scope(&cwd, override_dir.as_deref());
 
-    let conn = match Connection::open_with_flags(scope.join("memory.db"), OpenFlags::SQLITE_OPEN_READ_ONLY) {
+    let conn = match Connection::open_with_flags(
+        scope.join("memory.db"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ) {
         Ok(c) => c,
         Err(_) => return,
     };
@@ -53,7 +56,7 @@ fn main() {
         "UserPromptSubmit" => {
             let prompt = event.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
             let cleaned: String = prompt.trim_matches(is_py_space).to_string();
-            if cleaned.trim().is_empty() {
+            if cleaned.is_empty() {
                 Vec::new()
             } else {
                 match t1(&conn, &vectors, &cleaned, TIER_BUDGETS_T1) {

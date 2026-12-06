@@ -2,7 +2,7 @@
 
 import pytest
 
-import mem_gods.db as db
+from mem_gods import db
 from mem_gods.db import open_db
 
 

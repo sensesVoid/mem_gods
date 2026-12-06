@@ -92,7 +92,7 @@ def _needle_extractor():
         from mem_gods.needle import NeedleExtractor
 
         return NeedleExtractor()
-    except Exception as exc:  # an unimportable extra is not a session-ending event
+    except Exception as exc:  # noqa: BLE001  an unimportable extra is not a session-ending event
         print(f"mem_gods: no local extractor ({exc}); queuing instead", file=sys.stderr)
         return None
 
@@ -175,7 +175,7 @@ def handle(event: dict, model=None) -> dict:
             else:
                 try:
                     _extract_new_episodes(conn, scope, model, vectors, now)
-                except Exception as exc:  # extraction must never break the session
+                except Exception as exc:  # noqa: BLE001  extraction must never break the session
                     _enqueue_extract(conn, scope, now, f"extraction failed: {exc}")
             return {}
     finally:
@@ -202,7 +202,7 @@ def main() -> int:
         # must not look like "there is simply no memory here".
         print(f"mem_gods: {exc}", file=sys.stderr)
         return 0
-    except Exception as exc:  # a hook must never break the session
+    except Exception as exc:  # noqa: BLE001  a hook must never break the session
         print(f"mem_gods: hook failed: {exc}", file=sys.stderr)
         return 0
 

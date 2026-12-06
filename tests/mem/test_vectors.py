@@ -3,7 +3,6 @@
 import pytest
 
 from mem_gods.vectors import (
-    VECTOR_BYTES,
     VectorStore,
     VectorStoreCorrupt,
     encode_text,

@@ -16,7 +16,7 @@ from typing import Literal
 from mem_gods.vectors import DIMS, encode_text
 
 TIER_BUDGETS = {"T0": 200, "T1": 800}
-RERANK_LIMIT = 2000
+RERANK_LIMIT = 256
 SECTION_ORDER = ("identity", "instruction", "preference", "goal", "decision", "note")
 
 Tier = Literal["T0", "T1", "T2"]

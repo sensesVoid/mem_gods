@@ -5,8 +5,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
-
 import mem_gods.hook as hook_module
 from mem_gods.db import UnsupportedStorage, open_db
 from mem_gods.hook import handle

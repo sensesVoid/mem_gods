@@ -32,9 +32,9 @@ impl BscEncoder {
         let mut want = Vec::new();
         let mut counter = 0u32;
         while want.len() < VECTOR_BYTES {
-            want.extend_from_slice(
-                &Sha256::digest(format!("{}:{}:{}", self.seed, token, counter).as_bytes()),
-            );
+            want.extend_from_slice(&Sha256::digest(
+                format!("{}:{}:{}", self.seed, token, counter).as_bytes(),
+            ));
             counter += 1;
         }
         want.truncate(VECTOR_BYTES);
@@ -43,8 +43,6 @@ impl BscEncoder {
         self.atoms.insert(token.to_string(), arr);
         arr
     }
-
-
 
     pub(crate) fn frame(text: &str) -> String {
         let core = text.trim_matches(is_py_space).to_lowercase();
@@ -68,10 +66,7 @@ impl BscEncoder {
         for (byte_i, out_byte) in out.iter_mut().enumerate() {
             let mut mask = 0x80u8;
             for bit in 0..8 {
-                let count = vecs
-                    .iter()
-                    .filter(|v| v[byte_i] & mask != 0)
-                    .count();
+                let count = vecs.iter().filter(|v| v[byte_i] & mask != 0).count();
                 if 2 * count > n {
                     *out_byte |= 0x80 >> bit;
                 }
@@ -86,8 +81,10 @@ impl BscEncoder {
         if framed.trim().is_empty() {
             return [0u8; VECTOR_BYTES];
         }
-        let atoms: Vec<[u8; VECTOR_BYTES]> =
-            Self::grams(&framed, self.ngram).iter().map(|g| self.atom(g)).collect();
+        let atoms: Vec<[u8; VECTOR_BYTES]> = Self::grams(&framed, self.ngram)
+            .iter()
+            .map(|g| self.atom(g))
+            .collect();
         Self::bundle(&atoms)
     }
 }
@@ -104,9 +101,7 @@ mod tests {
         let mut want = Vec::new();
         let mut counter = 0u32;
         while want.len() < VECTOR_BYTES {
-            want.extend_from_slice(
-                &Sha256::digest(format!("{SEED}:abc:{counter}").as_bytes()),
-            );
+            want.extend_from_slice(&Sha256::digest(format!("{SEED}:abc:{counter}").as_bytes()));
             counter += 1;
         }
         want.truncate(VECTOR_BYTES);
@@ -205,8 +200,11 @@ mod tests {
 
         for case in cases {
             let text = case["text"].as_str().unwrap();
-            let got: String =
-                enc.encode_bits(text).iter().map(|b| format!("{b:02x}")).collect();
+            let got: String = enc
+                .encode_bits(text)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
             assert_eq!(got, case["hex"].as_str().unwrap(), "text {text:?}");
         }
     }

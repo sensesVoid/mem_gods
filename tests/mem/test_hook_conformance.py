@@ -50,6 +50,7 @@ def test_rust_matches_python(event, golden_corpus, rust_binary):
     proc = subprocess.run(
         [str(rust_binary)], input=json.dumps(event),
         capture_output=True, text=True, encoding="utf-8",
+        check=False,
     )
     actual = json.loads(proc.stdout or "{}")
     assert actual == expected, (proc.stderr, proc.stdout)

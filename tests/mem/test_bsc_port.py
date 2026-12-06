@@ -4,7 +4,6 @@ import pathlib
 import subprocess
 
 import pytest
-
 from sqac import BSCEncoder
 
 ROOT = pathlib.Path(__file__).parents[2]

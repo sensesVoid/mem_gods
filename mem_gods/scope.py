@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Mapping
 
 ENV_OVERRIDE = "CLAUDE_PROJECT_DIR"
 
@@ -24,6 +24,7 @@ def _git_common_dir(cwd: Path) -> Path | None:
             capture_output=True,
             text=True,
             timeout=5,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None

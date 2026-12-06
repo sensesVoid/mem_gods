@@ -28,7 +28,8 @@ read path does not pay for it and a machine without the extra still runs.
 from __future__ import annotations
 
 import os
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 DEFAULT_MAX_NEW_TOKENS = 512
 

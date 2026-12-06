@@ -8,8 +8,8 @@ rebuilt from the facts at any time. Records are 1-based and dense, so record
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 from sqac import BSCEncoder
 
@@ -91,7 +91,7 @@ class VectorStore:
             # distance, so convert and keep the exact integer it came from.
             sims = _simd.bulk_similarity(query, keys, n, DIMS)
             pairs = [
-                (i + 1, int(round(DIMS * (1.0 - s))))
+                (i + 1, round(DIMS * (1.0 - s)))
                 for i, s in enumerate(sims)
             ]
         else:  # pragma: no cover
