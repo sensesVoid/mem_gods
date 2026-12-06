@@ -217,3 +217,129 @@ def test_session_start_is_quiet_when_healthy(tmp_path, capsys):
     handle({"hook_event_name": "SessionStart", "cwd": str(scope)})
 
     assert "degraded" not in capsys.readouterr().err
+
+
+def test_session_start_drains_a_queued_extraction(tmp_path):
+    import conftest
+
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(
+        '{"role":"user","content":"deploy target is fly.io","ts":1}\n',
+        encoding="utf-8",
+    )
+    scope = tmp_path / "scope"
+
+    # No extractor at Stop: the work waits instead of being dropped.
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript),
+            "cwd": str(scope)})
+    conn = open_db(scope)
+    assert conn.execute(
+        "SELECT count(*) FROM job WHERE kind='extract' AND done_at IS NULL"
+    ).fetchone()[0] == 1
+    conn.close()
+
+    # The next session picks it up without anyone running a command.
+    handle({"hook_event_name": "SessionStart", "cwd": str(scope)},
+           model=conftest.StubModel([conftest.FACT_CALL]))
+
+    conn = open_db(scope)
+    try:
+        assert conn.execute(
+            "SELECT count(*) FROM fact WHERE statement='deploy target is fly.io'"
+        ).fetchone()[0] == 1
+        job = conn.execute("SELECT attempts, done_at FROM job").fetchone()
+        assert job["attempts"] == 1 and job["done_at"] is not None
+        assert conn.execute(
+            "SELECT count(*) FROM episode WHERE consumed_at IS NULL"
+        ).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_a_failing_retry_is_abandoned_after_three_sessions(tmp_path, capsys):
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text('{"role":"user","content":"hello","ts":1}\n', encoding="utf-8")
+    scope = tmp_path / "scope"
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript),
+            "cwd": str(scope)})
+
+    class Broken:
+        def call(self, tools, prompt):
+            raise RuntimeError("engine exploded")
+
+    for _ in range(hook_module.JOB_MAX_ATTEMPTS):
+        handle({"hook_event_name": "SessionStart", "cwd": str(scope)}, model=Broken())
+
+    conn = open_db(scope)
+    try:
+        job = conn.execute("SELECT attempts, done_at FROM job").fetchone()
+    finally:
+        conn.close()
+    assert job["attempts"] == hook_module.JOB_MAX_ATTEMPTS
+    assert job["done_at"] is not None  # closed, not retried forever
+    assert "queued extraction failed" in capsys.readouterr().err
+
+
+def test_session_start_does_not_touch_the_extractor_when_nothing_is_queued(
+    seeded_scope, monkeypatch
+):
+    def boom():
+        raise AssertionError("extractor built with an empty queue")
+
+    monkeypatch.setattr(hook_module, "_needle_extractor", boom)
+
+    out = handle({"hook_event_name": "SessionStart", "cwd": str(seeded_scope)})
+
+    assert out["hookSpecificOutput"]["additionalContext"]
+
+
+def test_retention_runs_from_stop_once_a_day(tmp_path, monkeypatch):
+    import types
+
+    clock = {"now": 1_700_000_000.0}
+    monkeypatch.setattr(hook_module, "time", types.SimpleNamespace(time=lambda: clock["now"]))
+    scope = tmp_path / "scope"
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text('{"role":"user","content":"first turn","ts":1}\n', encoding="utf-8")
+
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript), "cwd": str(scope)})
+
+    # Text from long ago that no fact points at.
+    now_ms = int(clock["now"] * 1000)
+    conn = open_db(scope)
+    conn.execute(
+        "INSERT INTO episode (id, scope, session, created_at, role, kind, raw, enc_ver)"
+        " VALUES (999, ?, 'old', ?, 'user', 'turn', 'ancient text', 1)",
+        (str(scope), now_ms - 40 * 86_400_000),
+    )
+    conn.close()
+
+    # Next day, with a second real Stop: the stale episode goes, fresh ones stay.
+    clock["now"] += 86_400 + 1
+    transcript.write_text(
+        '{"role":"user","content":"first turn","ts":1}\n'
+        '{"role":"user","content":"second turn","ts":2}\n',
+        encoding="utf-8",
+    )
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript), "cwd": str(scope)})
+
+    conn = open_db(scope)
+    try:
+        ids = {row[0] for row in conn.execute("SELECT id FROM episode")}
+        prefs = {row[0] for row in conn.execute("SELECT raw FROM episode")}
+        ran_at = conn.execute("SELECT value FROM meta WHERE key='prune_at'").fetchone()
+    finally:
+        conn.close()
+    assert 999 not in ids
+    assert "first turn" in prefs and "second turn" in prefs
+    assert ran_at is not None
+
+    # Another Stop an hour later does not prune again.
+    before = int(clock["now"] * 1000)
+    clock["now"] += 3_600
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript), "cwd": str(scope)})
+    conn = open_db(scope)
+    try:
+        assert int(conn.execute("SELECT value FROM meta WHERE key='prune_at'").fetchone()[0]) == before
+    finally:
+        conn.close()

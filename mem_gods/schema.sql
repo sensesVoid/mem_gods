@@ -106,6 +106,9 @@ CREATE TABLE IF NOT EXISTS job (
   attempts   INTEGER NOT NULL DEFAULT 0,
   done_at    INTEGER
 );
+-- Makes "is any extract work still pending?" a cheap lookup on session start.
+CREATE INDEX IF NOT EXISTS idx_job_pending ON job(created_at)
+  WHERE done_at IS NULL;
 
 -- How far the extractor has consumed each transcript.
 CREATE TABLE IF NOT EXISTS cursor (

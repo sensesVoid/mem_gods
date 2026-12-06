@@ -16,6 +16,7 @@ from pathlib import Path
 from sqac.format import read_cartridge
 from sqac.store import KIND_FACT, KIND_SKILL, KIND_TASK, KIND_TURN
 
+from mem_gods.guard import looks_sensitive, redact
 from mem_gods.vectors import encode_text
 
 
@@ -76,7 +77,15 @@ def import_cartridge(path: Path, conn, vectors, scope: str) -> ImportReport:
             continue
 
         payload = entry.payload or {}
-        content = str(payload.get("content") or "")
+        text = str(payload.get("content") or "")
+
+        # Someone else curated the cartridge, so it gets no more trust than a
+        # live turn: a fact carrying a credential shape is refused, and stored
+        # prose is redacted on the way in just like the hook's.
+        if entry.kind == KIND_FACT and looks_sensitive(text):
+            skipped += 1
+            continue
+        content = redact(text)
 
         if entry.kind == KIND_TURN:
             cursor = conn.execute(

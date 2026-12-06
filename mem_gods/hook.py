@@ -29,6 +29,9 @@ HANDLED = ("SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "PostToolUs
 
 # One Stop should not grind through a huge backlog; the next one continues.
 EXTRACT_EPISODE_CAP = 8
+# A queued extraction is retried on the next session starts, then abandoned so
+# a broken extractor cannot add latency to every session forever.
+JOB_MAX_ATTEMPTS = 3
 
 
 def _report_health(conn, scope_dir) -> None:
@@ -116,12 +119,21 @@ def _needle_extractor():
 
         return NeedleExtractor()
     except Exception as exc:  # noqa: BLE001  an unimportable extra is not a session-ending event
-        print(f"mem_gods: no local extractor ({exc}); queuing instead", file=sys.stderr)
+        print(f"mem_gods: no local extractor ({exc}); work stays queued", file=sys.stderr)
         return None
 
 
 def _enqueue_extract(conn, scope: str, now: int, reason: str) -> None:
-    """Nothing is lost when extraction fails: the work waits in the job table."""
+    """Nothing is lost when extraction fails: the work waits in the job table.
+
+    One pending job is enough. Every Stop would otherwise add a row, and a
+    backlog nobody drains is just a slower way to forget.
+    """
+    pending = conn.execute(
+        "SELECT 1 FROM job WHERE kind='extract' AND done_at IS NULL"
+    ).fetchone()
+    if pending:
+        return
     conn.execute(
         "INSERT INTO job (kind, payload, created_at) VALUES (?,?,?)",
         ("extract", json.dumps({"scope": scope, "reason": reason}), now),
@@ -190,6 +202,56 @@ def _extract_new_episodes(conn, scope: str, model, vectors, now: int) -> int:
     return written
 
 
+def _pending_extract_job(conn):
+    return conn.execute(
+        "SELECT id, attempts FROM job WHERE kind='extract' AND done_at IS NULL"
+        " AND attempts < ? ORDER BY created_at, id LIMIT 1",
+        (JOB_MAX_ATTEMPTS,),
+    ).fetchone()
+
+
+def _drain_extract_jobs(conn, scope: str, vectors, now: int, model=None) -> int:
+    """Retry one queued extraction. Runs on ``SessionStart``.
+
+    A failed Stop is followed by a new session, so ``SessionStart`` is the one
+    event that is guaranteed to come around again: it is where queued work is
+    picked up without asking anyone to run a command. It costs a single
+    indexed lookup when the queue is empty, and one bounded batch when it is
+    not. Failures are counted so a permanently broken extractor is abandoned
+    instead of retried forever. This must never raise into the session.
+    """
+    job = _pending_extract_job(conn)
+    if job is None:
+        return 0
+
+    if model is None:
+        model = _needle_extractor()
+        if model is None:
+            return 0  # still no way to extract; the job waits, untouched
+
+    try:
+        written = _extract_new_episodes(conn, scope, model, vectors, now)
+    except Exception as exc:  # noqa: BLE001  a retry must never break session start
+        attempts = int(job["attempts"]) + 1
+        closed = now if attempts >= JOB_MAX_ATTEMPTS else None
+        conn.execute(
+            "UPDATE job SET attempts=?, done_at=? WHERE id=?",
+            (attempts, closed, job["id"]),
+        )
+        print(
+            f"mem_gods: queued extraction failed ({exc}); attempt {attempts}"
+            f" of {JOB_MAX_ATTEMPTS}",
+            file=sys.stderr,
+        )
+        return 0
+
+    conn.execute(
+        "UPDATE job SET attempts=attempts+1, done_at=? WHERE id=?",
+        (now, job["id"]),
+    )
+    return written
+
+
 def handle(event: dict, model=None) -> dict:
     """Dispatch one hook event. Unknown events are a silent no-op."""
     name = event.get("hook_event_name")
@@ -208,6 +270,10 @@ def handle(event: dict, model=None) -> dict:
         if name == "SessionStart":
             hits = recall(conn, vectors, scope, "", tier="T0")
             _report_health(conn, scope_dir)
+            # Pick up work a previous Stop could not finish. Bounded and
+            # swallowed: the packet above is already correct without it.
+            with suppress(Exception):
+                _drain_extract_jobs(conn, scope, vectors, now, model)
             return _context(name, render_context(hits))
 
         if name == "UserPromptSubmit":

@@ -158,7 +158,7 @@ def test_an_unimportable_adapter_falls_back_to_the_queue(monkeypatch, seeded_sco
     assert code == 0
     found, jobs = counts(seeded_scope)
     assert (found, jobs) == (0, 1)
-    assert "queuing" in capsys.readouterr().err
+    assert "queued" in capsys.readouterr().err
 
 
 def test_an_engine_failure_queues_instead_of_losing_the_turn(monkeypatch, seeded_scope, transcript):
