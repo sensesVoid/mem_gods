@@ -52,3 +52,30 @@ def test_malformed_sidecar_is_reported(tmp_path):
 
     assert any("not a whole number" in p for p in problems(conn, scope))
     conn.close()
+
+
+def test_an_abandoned_extraction_is_reported(tmp_path):
+    scope = tmp_path / "scope"
+    conn = open_db(scope)
+    conn.execute(
+        "INSERT INTO job (kind, payload, created_at, attempts) VALUES ('extract','{}',1,?)",
+        (3,),
+    )
+
+    assert any("gave up after 3 attempts" in p for p in problems(conn, scope))
+    conn.close()
+
+
+def test_a_job_that_finished_or_still_has_attempts_is_not_reported(tmp_path):
+    scope = tmp_path / "scope"
+    conn = open_db(scope)
+    conn.execute(
+        "INSERT INTO job (kind, payload, created_at, attempts, done_at)"
+        " VALUES ('extract','{}',1,3,2)"
+    )
+    conn.execute(
+        "INSERT INTO job (kind, payload, created_at, attempts) VALUES ('extract','{}',1,1)"
+    )
+
+    assert not any("gave up" in p for p in problems(conn, scope))
+    conn.close()

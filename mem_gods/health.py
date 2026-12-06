@@ -12,6 +12,9 @@ from pathlib import Path
 from mem_gods.vectors import VECTOR_BYTES
 
 PROBE_CAP = 1000
+# Retries a queued extraction gets before it is left alone. Lives here because
+# the probe is what reports an abandoned one.
+JOB_MAX_ATTEMPTS = 3
 
 
 def problems(conn: sqlite3.Connection, scope_dir: Path) -> list[str]:
@@ -27,6 +30,21 @@ def problems(conn: sqlite3.Connection, scope_dir: Path) -> list[str]:
         out.append(
             f"{missing}{more} facts have no row vector yet "
             "(Stop backfills them; recall falls back to the sidecar meanwhile)"
+        )
+
+    # A job stays pending while it has attempts left; one that exhausted them
+    # never finishes, so it would otherwise wait silently forever.
+    abandoned = conn.execute(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM job WHERE kind='extract'"
+        " AND done_at IS NULL AND attempts >= ? LIMIT ?)",
+        (JOB_MAX_ATTEMPTS, PROBE_CAP),
+    ).fetchone()[0]
+    if abandoned:
+        more = "+" if abandoned >= PROBE_CAP else ""
+        out.append(
+            f"{abandoned}{more} queued extraction(s) gave up after "
+            f"{JOB_MAX_ATTEMPTS} attempts; those episodes stay unread and a new "
+            "Stop queues them again"
         )
 
     sidecar = Path(scope_dir) / "vectors.bin"

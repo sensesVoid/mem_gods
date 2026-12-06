@@ -16,6 +16,7 @@ from pathlib import Path
 from mem_gods.db import UnsupportedStorage, open_db
 from mem_gods.extract import extract
 from mem_gods.guard import looks_sensitive, redact
+from mem_gods.health import JOB_MAX_ATTEMPTS
 from mem_gods.health import problems as health_problems
 from mem_gods.maintenance import backfill_row_vectors, prune_if_due
 from mem_gods.recall import recall, record_delivery
@@ -29,9 +30,6 @@ HANDLED = ("SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "PostToolUs
 
 # One Stop should not grind through a huge backlog; the next one continues.
 EXTRACT_EPISODE_CAP = 8
-# A queued extraction is retried on the next session starts, then abandoned so
-# a broken extractor cannot add latency to every session forever.
-JOB_MAX_ATTEMPTS = 3
 
 
 def _report_health(conn, scope_dir) -> None:
@@ -131,6 +129,8 @@ def _enqueue_extract(conn, scope: str, now: int, reason: str) -> None:
     """
     pending = conn.execute(
         "SELECT 1 FROM job WHERE kind='extract' AND done_at IS NULL"
+        " AND attempts < ?",
+        (JOB_MAX_ATTEMPTS,),
     ).fetchone()
     if pending:
         return
@@ -233,14 +233,15 @@ def _drain_extract_jobs(conn, scope: str, vectors, now: int, model=None) -> int:
         written = _extract_new_episodes(conn, scope, model, vectors, now)
     except Exception as exc:  # noqa: BLE001  a retry must never break session start
         attempts = int(job["attempts"]) + 1
-        closed = now if attempts >= JOB_MAX_ATTEMPTS else None
+        # done_at stays NULL on failure: that is what distinguishes a job that
+        # gave up (attempts exhausted) from one that finished.
         conn.execute(
-            "UPDATE job SET attempts=?, done_at=? WHERE id=?",
-            (attempts, closed, job["id"]),
+            "UPDATE job SET attempts=? WHERE id=?", (attempts, job["id"])
         )
+        verdict = "abandoned" if attempts >= JOB_MAX_ATTEMPTS else "will retry"
         print(
             f"mem_gods: queued extraction failed ({exc}); attempt {attempts}"
-            f" of {JOB_MAX_ATTEMPTS}",
+            f" of {JOB_MAX_ATTEMPTS}, {verdict}",
             file=sys.stderr,
         )
         return 0

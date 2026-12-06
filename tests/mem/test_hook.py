@@ -276,8 +276,24 @@ def test_a_failing_retry_is_abandoned_after_three_sessions(tmp_path, capsys):
     finally:
         conn.close()
     assert job["attempts"] == hook_module.JOB_MAX_ATTEMPTS
-    assert job["done_at"] is not None  # closed, not retried forever
-    assert "queued extraction failed" in capsys.readouterr().err
+    assert job["done_at"] is None  # never finished, and no longer retried
+    assert "abandoned" in capsys.readouterr().err
+
+    # A later session must not build an extractor for a job that gave up.
+    calls = []
+
+    class Counting:
+        def call(self, tools, prompt):
+            calls.append(prompt)
+            return []
+
+    handle({"hook_event_name": "SessionStart", "cwd": str(scope)}, model=Counting())
+    assert calls == []
+
+    # Its unread episodes are not silent: SessionStart health names them.
+    err = capsys.readouterr().err
+    assert "gave up after" in err
+    assert "stay unread" in err
 
 
 def test_session_start_does_not_touch_the_extractor_when_nothing_is_queued(
