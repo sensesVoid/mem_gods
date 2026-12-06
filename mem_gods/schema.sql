@@ -87,6 +87,10 @@ CREATE VIEW IF NOT EXISTS fact_current AS
 -- (history-heavy) table, so recall stays O(live) rather than O(total).
 CREATE INDEX IF NOT EXISTS idx_fact_live ON fact(id) WHERE tx_to IS NULL;
 
+-- Makes "does any fact still lack its vector?" a cheap probe, so the hook can
+-- heal older scopes on its own instead of scanning the whole table each time.
+CREATE INDEX IF NOT EXISTS idx_fact_missing_vec ON fact(id) WHERE vec IS NULL;
+
 CREATE TABLE IF NOT EXISTS job (
   id         INTEGER PRIMARY KEY,
   kind       TEXT NOT NULL,              -- extract | embed | supersede | reembed

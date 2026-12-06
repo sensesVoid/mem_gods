@@ -10,11 +10,13 @@ from __future__ import annotations
 import json
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from mem_gods.db import UnsupportedStorage, open_db
 from mem_gods.extract import extract
 from mem_gods.guard import looks_sensitive
+from mem_gods.maintenance import backfill_row_vectors
 from mem_gods.recall import recall, record_delivery
 from mem_gods.render import render_context
 from mem_gods.scope import resolve_scope
@@ -178,6 +180,11 @@ def handle(event: dict, model=None) -> dict:
                     _extract_new_episodes(conn, scope, model, vectors, now)
                 except Exception as exc:  # noqa: BLE001  extraction must never break the session
                     _enqueue_extract(conn, scope, now, f"extraction failed: {exc}")
+            # Older scopes may still have facts without a row vector. Fill a
+            # bounded batch here so the fast read path takes over by itself;
+            # nobody has to run a migration command.
+            with suppress(Exception):  # maintenance must never break the session
+                backfill_row_vectors(conn)
             return {}
     finally:
         conn.close()

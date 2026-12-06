@@ -12,8 +12,9 @@ import argparse
 from pathlib import Path
 
 from mem_gods.db import open_db
+from mem_gods.maintenance import backfill_row_vectors
 from mem_gods.scope import resolve_scope
-from mem_gods.vectors import VECTOR_BYTES, VectorStore, encode_text
+from mem_gods.vectors import VECTOR_BYTES, VectorStore
 
 _ZERO = bytes(VECTOR_BYTES)
 
@@ -23,15 +24,7 @@ def compact(scope_dir: Path) -> dict:
     scope_dir = Path(scope_dir)
     conn = open_db(scope_dir)
     try:
-        missing = conn.execute(
-            "SELECT id, statement FROM fact WHERE vec IS NULL"
-        ).fetchall()
-        for row in missing:
-            conn.execute(
-                "UPDATE fact SET vec=? WHERE id=?",
-                (encode_text(row["statement"]), row["id"]),
-            )
-        conn.commit()
+        backfilled = backfill_row_vectors(conn, limit=None)
 
         rows = conn.execute(
             "SELECT id, vec FROM fact WHERE vec IS NOT NULL ORDER BY id"
@@ -49,7 +42,7 @@ def compact(scope_dir: Path) -> dict:
         VectorStore(scope_dir / "vectors.bin").rebuild(pairs)
         return {
             "scope": str(scope_dir),
-            "backfilled": len(missing),
+            "backfilled": backfilled,
             "vectors": len(pairs),
             "sidecar_bytes": (scope_dir / "vectors.bin").stat().st_size,
         }
