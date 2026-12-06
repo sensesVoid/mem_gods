@@ -12,6 +12,10 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+# One event can point at any file. Cap the bytes read so a huge (or endless)
+# transcript cannot exhaust memory inside a hook.
+MAX_CHUNK_BYTES = 4 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class Turn:
@@ -25,13 +29,17 @@ def read_since(path: Path, offset: int) -> tuple[list[Turn], int]:
     path = Path(path)
     with path.open("rb") as handle:
         handle.seek(offset)
-        chunk = handle.read()
+        chunk = handle.read(MAX_CHUNK_BYTES)
 
     if not chunk:
         return [], offset
 
     end = chunk.rfind(b"\n")
     if end == -1:
+        if len(chunk) == MAX_CHUNK_BYTES:
+            # One line larger than the cap: step past it instead of re-reading
+            # the same bytes on every event forever.
+            return [], offset + len(chunk)
         # Everything available is an unfinished line.
         return [], offset
 

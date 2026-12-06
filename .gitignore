@@ -12,3 +12,10 @@ docs/
 *.so
 *.pdb
 mem_gods/_rust.*
+
+# The scope is the repository root, so memory lands next to the code. It holds
+# raw transcript text and distilled facts; never commit it.
+memory.db
+memory.db-wal
+memory.db-shm
+vectors.bin
