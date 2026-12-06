@@ -54,8 +54,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mem-gods")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    p_install = sub.add_parser(
+        "install", help="write the harness hook entries (safe to rerun)"
+    )
+    p_install.add_argument(
+        "--settings", type=Path, default=None, help="settings.json to edit"
+    )
+    p_install.add_argument("--dry-run", action="store_true", help="print, do not write")
+
+    sub.add_parser("hook", help="run the hook on stdin (the harness calls this)")
+
     p_compact = sub.add_parser(
-        "compact", help="backfill row vectors and rebuild vectors.bin"
+        "compact", help="backfill row vectors and rebuild vectors.bin (offline ops)"
     )
     p_compact.add_argument(
         "--scope",
@@ -65,6 +75,25 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
+
+    if args.command == "hook":
+        from mem_gods.hook import main as hook_main
+
+        return hook_main()
+
+    if args.command == "install":
+        from mem_gods.install import install
+
+        report = install(args.settings, dry_run=args.dry_run)
+        if args.dry_run:
+            print(report["settings_json"])
+            return 0
+        added = report["added"]
+        detail = f" ({', '.join(added)})" if added else ""
+        state = "added to" if added else "already present in"
+        print(f"mem-gods: hooks {state} {report['settings']}{detail}")
+        print("mem-gods: ready - start a new session; no other setup to remember")
+        return 0
 
     if args.command == "compact":
         scope = args.scope.expanduser() if args.scope else resolve_scope(Path.cwd())

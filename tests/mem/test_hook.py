@@ -102,3 +102,28 @@ def test_stop_with_model_extracts_every_fact(seeded_scope, transcript):
     finally:
         conn.close()
     assert found == 2
+
+
+def test_session_start_warns_on_stderr_when_degraded(seeded_scope, capsys):
+    out = handle({"hook_event_name": "SessionStart", "cwd": str(seeded_scope)})
+
+    assert "memory degraded" in capsys.readouterr().err
+    assert out["hookSpecificOutput"]["additionalContext"]
+
+
+def test_session_start_is_quiet_when_healthy(tmp_path, capsys):
+    from mem_gods.vectors import encode_text
+
+    scope = tmp_path / "healthy"
+    conn = open_db(scope)
+    conn.execute(
+        "INSERT INTO fact (id, statement, kind, valid_from, tx_from, enc_ver, vec)"
+        " VALUES (1,?,?,?,?,?,?)",
+        ("Releases ship from main.", "fact", 1, 1, 1,
+         encode_text("Releases ship from main.")),
+    )
+    conn.close()
+
+    handle({"hook_event_name": "SessionStart", "cwd": str(scope)})
+
+    assert "degraded" not in capsys.readouterr().err

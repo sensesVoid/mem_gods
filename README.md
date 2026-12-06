@@ -54,14 +54,27 @@ below. If you're a systems person, jump to [Architecture](#architecture).
 
 ## Quick start
 
-### Install / build
+### Install
 
-One build command. One artifact (a wheel with the Rust extension inside).
+One command
 
 ```bash
-pip install maturin
-maturin build          # produces a wheel in target/wheels/
-pip install target/wheels/*.whl
+pip install mem_gods && mem-gods install
+```
+
+`mem-gods install` writes the hook entries into `~/.claude/settings.json`
+(keeping a backup, and preserving your other settings), and is safe to rerun.
+That is the whole setup: no migration step, no per-project configuration, and
+no command the model has to remember. The schema upgrades itself when a scope
+is opened, and rows written by older versions heal in the background.
+
+If memory is ever degraded (for example a half-written `vectors.bin`), session
+start says so on **stderr** — it never spends prompt tokens on diagnostics.
+
+From a local build, the same single line:
+
+```bash
+maturin build && pip install target/wheels/*.whl && mem-gods install
 ```
 
 Or grab a prebuilt wheel for your platform from the latest release:

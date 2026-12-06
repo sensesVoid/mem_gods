@@ -16,6 +16,7 @@ from pathlib import Path
 from mem_gods.db import UnsupportedStorage, open_db
 from mem_gods.extract import extract
 from mem_gods.guard import looks_sensitive
+from mem_gods.health import problems as health_problems
 from mem_gods.maintenance import backfill_row_vectors
 from mem_gods.recall import recall, record_delivery
 from mem_gods.render import render_context
@@ -25,6 +26,16 @@ from mem_gods.transcript import Turn, read_since
 from mem_gods.vectors import ENC_VER, VectorStore, encode_text
 
 HANDLED = ("SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "PostToolUse")
+
+
+def _report_health(conn, scope_dir) -> None:
+    """Say on stderr when memory is degraded; stdout carries only context."""
+    try:
+        issues = health_problems(conn, scope_dir)
+    except Exception:  # noqa: BLE001  a probe must never break a session
+        return
+    for issue in issues:
+        print(f"mem_gods: memory degraded: {issue}", file=sys.stderr)
 
 
 def _context(event_name: str, text: str) -> dict:
@@ -158,7 +169,9 @@ def handle(event: dict, model=None) -> dict:
         now = int(time.time() * 1000)
 
         if name == "SessionStart":
-            return _context(name, render_context(recall(conn, vectors, scope, "", tier="T0")))
+            hits = recall(conn, vectors, scope, "", tier="T0")
+            _report_health(conn, scope_dir)
+            return _context(name, render_context(hits))
 
         if name == "UserPromptSubmit":
             hits = recall(conn, vectors, scope, event.get("prompt") or "", tier="T1")
