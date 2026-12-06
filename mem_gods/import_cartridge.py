@@ -9,6 +9,8 @@ would be worse than importing none.
 
 from __future__ import annotations
 
+import json
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +42,30 @@ def _mem_id(entry, index: int, scope: str) -> str:
     # Fall back to something stable rather than a random id, so a re-run of the
     # same cartridge still deduplicates.
     return f"{scope}:{entry.kind}:{index}:{(payload.get('content') or '')[:64]}"
+
+
+def _skill_name(body: str) -> str:
+    """A short label for the index; the cartridge carries only the body."""
+    for line in body.splitlines():
+        stripped = line.strip().lstrip("#-* ").strip()
+        if stripped:
+            return stripped[:80]
+    return "skill"
+
+
+def _trigger_keys(name: str, payload: dict) -> list[str]:
+    """What makes a skill apply. Without these a procedure can never be found.
+
+    A cartridge may declare them; otherwise the name is the best evidence
+    available, which beats the previous ``[]`` (a skill that never fired).
+    """
+    declared = payload.get("trigger_keys")
+    if isinstance(declared, list):
+        keys = [str(k).strip() for k in declared if str(k).strip()]
+        if keys:
+            return keys[:32]
+    words = [w for w in re.findall(r"[a-z0-9]{3,}", name.lower())]
+    return list(dict.fromkeys(words))[:8] or [name.lower()]
 
 
 def _already_imported(conn, mem_id: str) -> bool:
@@ -117,10 +143,12 @@ def import_cartridge(path: Path, conn, vectors, scope: str) -> ImportReport:
             facts += 1
 
         elif entry.kind == KIND_SKILL:
+            name = _skill_name(content)
+            keys = _trigger_keys(name, payload)
             cursor = conn.execute(
                 "INSERT INTO skill (name, body, pattern, trigger_keys, version)"
                 " VALUES (?,?,?,?,?)",
-                (content, content, "procedure", "[]", 1),
+                (name, content, "procedure", json.dumps(keys), 1),
             )
             _record(conn, mem_id, "skill", cursor.lastrowid, now)
             skills += 1

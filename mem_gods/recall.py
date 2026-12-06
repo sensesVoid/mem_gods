@@ -1,15 +1,23 @@
 """Tiered recall.
 
 T0 is static working state rendered at session start. T1 is the per-turn push:
-current beliefs reranked by hypervector distance, plus skills whose trigger keys
-the turn matched. Both assemble greedily under a token budget, so the packet is
-bounded by construction rather than by hoping the store is small.
+current beliefs reranked by hypervector distance, plus skills the turn asked
+for. Both assemble greedily under a token budget, so the packet is bounded by
+construction rather than by hoping the store is small.
+
+Skills are demand-injected, never catalogued. A turn gets a skill body only if
+it names it (``skill 12``) or matches one of its trigger keys as whole words,
+and at most one implicit skill per turn. The whole body is additionally clipped
+to a line boundary, so one long procedure cannot crowd out the beliefs the
+answer actually needs. Nothing injects a list of every skill: an agent that
+needs one references it by id in the task it is doing.
 """
 
 from __future__ import annotations
 
 import datetime as _dt
 import json
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -17,6 +25,12 @@ from mem_gods.vectors import DIMS, encode_text, scan_pairs
 
 TIER_BUDGETS = {"T0": 200, "T1": 800}
 RERANK_LIMIT = 256
+# A trigger-matched skill is a guess about the task; an explicit reference is
+# the task saying what it wants, so it gets more room and outranks the rest.
+SKILL_BODY_TOKENS = 200
+SKILL_ID_TOKENS = 400
+SKILL_LIMIT = 1
+SKILL_ID_LIMIT = 2
 SECTION_ORDER = ("identity", "instruction", "preference", "goal", "decision", "note")
 
 Tier = Literal["T0", "T1", "T2"]
@@ -37,6 +51,41 @@ class Hit:
 def estimate_tokens(text: str) -> int:
     """Cheap, deliberately over-generous: 4 characters per token."""
     return max(1, len(text) // 4)
+
+
+_SKILL_REF = re.compile(r"\bskills?\s*#?\s*(\d+)\b", re.IGNORECASE)
+_WORD = re.compile(r"[a-z0-9][a-z0-9_+.-]*")
+
+
+def _skill_refs(query: str) -> list[int]:
+    """Skill ids the turn named outright. This is the id query."""
+    return [int(m) for m in _SKILL_REF.findall(query)]
+
+
+def _phrase_in(key: str, query: str) -> bool:
+    """Whole-word match, so ``release`` does not fire on ``released``.
+
+    Substring matching is what turned a targeted trigger into a skill that
+    injected itself on unrelated turns.
+    """
+    words = [w for w in _WORD.findall(key.lower()) if len(w) >= 3]
+    if not words:
+        return False
+    pattern = r"\b" + r"[\s_-]+".join(re.escape(w) for w in words) + r"\b"
+    return re.search(pattern, query.lower()) is not None
+
+
+def _clip(text: str, max_tokens: int) -> str:
+    """Cut on a line boundary so a partial step never reads as a whole one."""
+    if estimate_tokens(text) <= max_tokens:
+        return text
+    limit = max_tokens * 4
+    cut = text.rfind("\n", 0, limit)
+    if cut < limit // 2:
+        cut = text.rfind(" ", 0, limit)
+    if cut <= 0:
+        cut = limit
+    return text[:cut].rstrip() + "\n[truncated]"
 
 
 def _iso(ms: int) -> str:
@@ -105,24 +154,45 @@ def _t1(conn, vectors, query: str, budget_tokens: int) -> list[Hit]:
             estimate_tokens(statement),
         ))
 
-    lowered = query.lower()
+    # 1. Explicit references win: the task named this skill, so send its body.
+    requested = list(dict.fromkeys(_skill_refs(query)))[:SKILL_ID_LIMIT]
+    for skill_id in requested:
+        row = conn.execute(
+            "SELECT id, name, body FROM skill WHERE id=? AND retired_at IS NULL",
+            (skill_id,),
+        ).fetchone()
+        if row is None:
+            continue
+        text = _clip(row["body"] or row["name"], SKILL_ID_TOKENS)
+        hits.append(Hit(
+            "skill", row["id"], text, 1.05,
+            f"T1:skill#{skill_id}", estimate_tokens(text),
+        ))
+
+    # 2. At most one implicit skill: the best whole-word trigger match. An
+    #    unasked skill stays out of the packet entirely; there is no catalog
+    #    to browse, which is the point.
+    candidates: list[tuple[int, int, str]] = []
     for skill_id, name, body, trigger_keys in conn.execute(
         "SELECT id, name, body, trigger_keys FROM skill WHERE retired_at IS NULL"
     ):
-        matched = [
-            key for key in json.loads(trigger_keys or "[]")
-            if key.lower() in lowered
-        ]
-        if matched:
-            text = body or name
-            hits.append(Hit(
-                "skill",
-                skill_id,
-                text,
-                1.0,
-                f"T1:trigger={matched[0]}",
-                estimate_tokens(text),
-            ))
+        if skill_id in requested:
+            continue
+        try:
+            keys = json.loads(trigger_keys or "[]")
+        except (TypeError, ValueError):
+            keys = []  # a malformed row must not break the turn
+        best = max((len(str(k)) for k in keys if _phrase_in(str(k), query)), default=0)
+        if best:
+            candidates.append((best, skill_id, body or name))
+
+    candidates.sort(key=lambda c: (-c[0], c[1]))
+    for _length, skill_id, body in candidates[:SKILL_LIMIT]:
+        text = _clip(body, SKILL_BODY_TOKENS)
+        hits.append(Hit(
+            "skill", skill_id, text, 1.0,
+            f"T1:trigger={skill_id}", estimate_tokens(text),
+        ))
 
     hits.sort(key=lambda h: (-h.score, h.id))
     return _fill(hits, budget_tokens)

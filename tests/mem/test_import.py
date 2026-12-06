@@ -1,8 +1,11 @@
 """Task 10: bring an existing cartridge into SQLite without duplicating it."""
 
+import json
+
 import pytest
 
 from mem_gods.import_cartridge import import_cartridge
+from mem_gods.recall import recall
 
 
 def test_kinds_map_to_tables(cartridge_fixture, tmp_db):
@@ -97,3 +100,40 @@ def test_a_superseded_identical_statement_does_not_block_the_import(tmp_path, tm
     rep = import_cartridge(path, *tmp_db, scope="test")
 
     assert rep.facts == 1  # the old row is history, not a live duplicate
+
+
+def test_an_imported_skill_gets_a_name_and_trigger_keys(tmp_path, tmp_db):
+    import conftest
+    from sqac.format import CartridgeHeader, write_cartridge
+
+    path = tmp_path / "skill.sqac"
+    write_cartridge(path, CartridgeHeader(name="skill"), {}, [
+        conftest._cartridge_entry(
+            conftest.KIND_SKILL,
+            "# Deploy procedure\nRun make deploy, then watch the logs.",
+            "k1",
+        ),
+    ])
+
+    import_cartridge(path, *tmp_db, scope="test")
+
+    conn = tmp_db[0]
+    row = conn.execute("SELECT name, body, trigger_keys FROM skill").fetchone()
+    assert row["name"] == "Deploy procedure"
+    assert row["body"].startswith("# Deploy procedure")
+    assert "deploy" in json.loads(row["trigger_keys"])
+
+
+def test_an_imported_skill_is_findable_by_its_trigger(tmp_path, tmp_db):
+    import conftest
+    from sqac.format import CartridgeHeader, write_cartridge
+
+    path = tmp_path / "skill.sqac"
+    write_cartridge(path, CartridgeHeader(name="skill"), {}, [
+        conftest._cartridge_entry(conftest.KIND_SKILL, "Deploy procedure\nRun it.", "k1"),
+    ])
+    import_cartridge(path, *tmp_db, scope="test")
+
+    hits = recall(tmp_db[0], tmp_db[1], "test", query="ready to deploy?")
+
+    assert any(h.kind == "skill" for h in hits)
