@@ -19,10 +19,7 @@ SEED = "sqac-v1"
 NGRAM = 3
 ENC_VER = 1  # bumping this invalidates exactly one rebuild
 
-try:  # the SIMD build ships with sqac; keep a pure-Python path when it does not
-    from sqac import _simd
-except ImportError:  # pragma: no cover
-    _simd = None
+from sqac import _simd  # SIMD ships with sqac; single build, no pure-Python fallback
 
 _encoder: BSCEncoder | None = None
 
@@ -86,21 +83,13 @@ class VectorStore:
         with self.path.open("rb") as f:
             keys = f.read(n * VECTOR_BYTES)
 
-        if _simd is not None:
-            # bulk_similarity returns similarity in [0, 1]; the reader ranks by
-            # distance, so convert and keep the exact integer it came from.
-            sims = _simd.bulk_similarity(query, keys, n, DIMS)
-            pairs = [
-                (i + 1, round(DIMS * (1.0 - s)))
-                for i, s in enumerate(sims)
-            ]
-        else:  # pragma: no cover
-            q = int.from_bytes(query, "big")
-            pairs = [
-                (i + 1, (q ^ int.from_bytes(
-                    keys[i * VECTOR_BYTES:(i + 1) * VECTOR_BYTES], "big")).bit_count())
-                for i in range(n)
-            ]
+        # bulk_similarity returns similarity in [0, 1]; the reader ranks by
+        # distance, so convert and keep the exact integer it came from.
+        sims = _simd.bulk_similarity(query, keys, n, DIMS)
+        pairs = [
+            (i + 1, round(DIMS * (1.0 - s)))
+            for i, s in enumerate(sims)
+        ]
 
         pairs.sort(key=lambda p: (p[1], p[0]))
         return pairs[:limit]
