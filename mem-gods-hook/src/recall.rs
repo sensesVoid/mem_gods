@@ -92,7 +92,15 @@ pub fn t1(
     if !vectors.is_empty() {
         let mut enc = BscEncoder::new(SEED, NGRAM);
         let qvec = enc.encode_bits(query);
-        let scan_res = vectors.scan(&qvec, RERANK_LIMIT);
+        // Scan only current beliefs (tx_to IS NULL). This is exact — the same
+        // Hamming distances as scanning everything — but costs O(live) instead
+        // of O(total), so superseded facts neither slow nor crowd out results.
+        let live_ids: Vec<i64> = {
+            let mut stmt = conn.prepare("SELECT id FROM fact WHERE tx_to IS NULL")?;
+            let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+            rows.collect::<Result<Vec<i64>, _>>()?
+        };
+        let scan_res = vectors.scan_ids(&qvec, &live_ids, RERANK_LIMIT);
         let distances: std::collections::HashMap<i64, u32> = scan_res.into_iter().collect();
         // Only the top candidates from the scan need their statement text;
         // fetching all 50K rows was the bottleneck (~90 ms). Query by id.

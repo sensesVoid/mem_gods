@@ -74,7 +74,12 @@ def _t1(conn, vectors, query: str, budget_tokens: int) -> list[Hit]:
     hits: list[Hit] = []
 
     if len(vectors):
-        distances = dict(vectors.scan(encode_text(query), limit=RERANK_LIMIT))
+        # Scan only current beliefs (tx_to IS NULL): exact, and O(live) instead
+        # of O(total), so superseded facts neither slow nor crowd out results.
+        live_ids = [r[0] for r in conn.execute("SELECT id FROM fact_current")]
+        distances = dict(
+            vectors.scan_ids(encode_text(query), live_ids, limit=RERANK_LIMIT)
+        )
     else:
         distances = {}
 

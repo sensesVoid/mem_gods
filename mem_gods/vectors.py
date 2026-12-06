@@ -72,6 +72,32 @@ class VectorStore:
             f.seek(offset)
             return f.read(VECTOR_BYTES)
 
+    def scan_ids(
+        self, query: bytes, ids: list[int], limit: int = 256
+    ) -> list[tuple[int, int]]:
+        """Rank only the given 1-based fact ids by Hamming distance.
+
+        Cost is O(len(ids)), not O(total records): superseded vectors never
+        crowd out live ones or slow the scan. Exact — same distances as `scan`.
+        """
+        if len(query) != VECTOR_BYTES:
+            raise ValueError(f"query must be {VECTOR_BYTES} bytes, got {len(query)}")
+        if not ids or limit <= 0:
+            return []
+        n = len(self)
+        with self.path.open("rb") as f:
+            raw = f.read(n * VECTOR_BYTES)
+        valid = [i for i in ids if 1 <= i <= n]
+        if not valid:
+            return []
+        buf = b"".join(
+            raw[(i - 1) * VECTOR_BYTES: i * VECTOR_BYTES] for i in valid
+        )
+        sims = _simd.bulk_similarity(query, buf, len(valid), DIMS)
+        pairs = [(valid[k], round(DIMS * (1.0 - s))) for k, s in enumerate(sims)]
+        pairs.sort(key=lambda p: (p[1], p[0]))
+        return pairs[:limit]
+
     def scan(self, query: bytes, limit: int = 2000) -> list[tuple[int, int]]:
         """Every record ranked by Hamming distance to ``query``, best first."""
         if len(query) != VECTOR_BYTES:

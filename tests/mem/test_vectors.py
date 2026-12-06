@@ -24,6 +24,23 @@ def test_scan_is_ordered_by_distance(tmp_path):
     assert hits[0][0] == 1 and hits[0][1] < hits[1][1]
 
 
+def test_scan_ids_ranks_only_the_given_ids(tmp_path):
+    vs = VectorStore(tmp_path / "vectors.bin")
+    vs.append(1, encode_text("rate times time equals distance"))
+    vs.append(2, encode_text("prefer tabs over spaces"))
+    vs.append(3, encode_text("rate times time"))
+    hits = vs.scan_ids(encode_text("rate times time"), [1, 3])
+    ids = [h[0] for h in hits]
+    assert 2 not in ids                 # excluded by the id list
+    assert ids[0] == 3                  # exact match ranks first
+
+
+def test_scan_ids_skips_out_of_range_ids(tmp_path):
+    vs = VectorStore(tmp_path / "vectors.bin")
+    vs.append(1, encode_text("hello"))
+    assert [h[0] for h in vs.scan_ids(encode_text("hello"), [1, 99])] == [1]
+
+
 def test_absent_id_returns_none(tmp_path):
     assert VectorStore(tmp_path / "v.bin").get(99) is None
 

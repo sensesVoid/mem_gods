@@ -5,6 +5,7 @@ __pycache__/
 target/
 *.egg-info/
 eval_drift_work/
+bench_hybrid_work/
 docs/
 .venv/
 *.pyd
