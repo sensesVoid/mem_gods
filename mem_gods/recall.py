@@ -13,7 +13,7 @@ import json
 from dataclasses import dataclass
 from typing import Literal
 
-from mem_gods.vectors import DIMS, encode_text
+from mem_gods.vectors import DIMS, encode_text, scan_pairs
 
 TIER_BUDGETS = {"T0": 200, "T1": 800}
 RERANK_LIMIT = 256
@@ -73,28 +73,35 @@ def _t0(conn, scope: str, budget_tokens: int) -> list[Hit]:
 def _t1(conn, vectors, query: str, budget_tokens: int) -> list[Hit]:
     hits: list[Hit] = []
 
-    if len(vectors):
-        # Scan only current beliefs (tx_to IS NULL): exact, and O(live) instead
-        # of O(total), so superseded facts neither slow nor crowd out results.
-        live_ids = [r[0] for r in conn.execute("SELECT id FROM fact_current")]
+    # Current beliefs only (tx_to IS NULL). When their vectors are stored in
+    # the row (fact.vec), this is O(live) I/O with no full-file read; otherwise
+    # fall back to scanning vectors.bin for just the live ids.
+    rows = conn.execute(
+        "SELECT id, statement, valid_from, vec FROM fact_current"
+    ).fetchall()
+    qvec = encode_text(query)
+    if rows and all(r["vec"] is not None for r in rows):
+        items = [(r["id"], bytes(r["vec"])) for r in rows]
+        distances = dict(scan_pairs(qvec, items, limit=RERANK_LIMIT))
+    elif len(vectors):
         distances = dict(
-            vectors.scan_ids(encode_text(query), live_ids, limit=RERANK_LIMIT)
+            vectors.scan_ids(qvec, [r["id"] for r in rows], limit=RERANK_LIMIT)
         )
     else:
         distances = {}
 
-    for fact_id, statement, valid_from, _tx_from in conn.execute(
-        "SELECT id, statement, valid_from, tx_from FROM fact_current"
-    ):
+    for row in rows:
+        fact_id = row["id"]
         distance = distances.get(fact_id)
         if distance is None:
             continue
+        statement = row["statement"]
         hits.append(Hit(
             "fact",
             fact_id,
             statement,
             1.0 - distance / DIMS,
-            f"T1:ham={distance} valid_from={_iso(valid_from)}",
+            f"T1:ham={distance} valid_from={_iso(row['valid_from'])}",
             estimate_tokens(statement),
         ))
 

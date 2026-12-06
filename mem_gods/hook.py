@@ -124,14 +124,15 @@ def _extract_new_episodes(conn, scope: str, model, vectors, now: int) -> int:
     for fact in extract(turns, model):
         if looks_sensitive(fact.statement):
             continue
+        vec = encode_text(fact.statement)
         cursor = conn.execute(
             "INSERT INTO fact (episode_id, statement, subject, predicate, object,"
-            " kind, valid_from, tx_from, enc_ver) VALUES (?,?,?,?,?,?,?,?,?)",
+            " kind, valid_from, tx_from, enc_ver, vec) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (origin, fact.statement, fact.subject, fact.predicate, fact.object,
-             "fact", now, now, ENC_VER),
+             "fact", now, now, ENC_VER, vec),
         )
         fact_id = cursor.lastrowid
-        vectors.append(fact_id, encode_text(fact.statement))
+        vectors.append(fact_id, vec)
         written += 1
         if fact.contradicts is not None:
             apply_correction(conn, fact.contradicts, fact_id,

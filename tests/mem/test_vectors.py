@@ -6,6 +6,7 @@ from mem_gods.vectors import (
     VectorStore,
     VectorStoreCorrupt,
     encode_text,
+    scan_pairs,
 )
 
 
@@ -33,6 +34,23 @@ def test_scan_ids_ranks_only_the_given_ids(tmp_path):
     ids = [h[0] for h in hits]
     assert 2 not in ids                 # excluded by the id list
     assert ids[0] == 3                  # exact match ranks first
+
+
+def test_scan_pairs_ranks_in_memory_items():
+    a = encode_text("rate times time equals distance")
+    b = encode_text("prefer tabs over spaces")
+    hits = scan_pairs(encode_text("rate times time"), [(1, a), (2, b)])
+    assert hits[0][0] == 1 and hits[0][1] < hits[1][1]
+
+
+def test_scan_pairs_matches_scan_ids(tmp_path):
+    vs = VectorStore(tmp_path / "vectors.bin")
+    vs.append(1, encode_text("rate times time equals distance"))
+    vs.append(2, encode_text("prefer tabs over spaces"))
+    q = encode_text("rate times time")
+    from_file = vs.scan_ids(q, [1, 2])
+    from_pairs = scan_pairs(q, [(1, vs.get(1)), (2, vs.get(2))])
+    assert from_file == from_pairs
 
 
 def test_scan_ids_skips_out_of_range_ids(tmp_path):

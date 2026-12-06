@@ -41,8 +41,22 @@ def check_wal_supported(conn: sqlite3.Connection, path: Path) -> None:
         )
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Apply additive migrations to databases created by older versions."""
+    fact_cols = {row[1] for row in conn.execute("PRAGMA table_info(fact)")}
+    if "vec" not in fact_cols:
+        conn.execute("ALTER TABLE fact ADD COLUMN vec BLOB")
+    # The view's ``*`` was expanded when it was created, so a pre-vec view does
+    # not expose the new column. Recreate it if needed.
+    view_cols = {row[1] for row in conn.execute("PRAGMA table_info(fact_current)")}
+    if "vec" not in view_cols:
+        conn.execute("DROP VIEW IF EXISTS fact_current")
+        conn.execute("CREATE VIEW fact_current AS SELECT * FROM fact WHERE tx_to IS NULL")
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    _migrate(conn)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 

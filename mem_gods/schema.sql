@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS fact (
   tx_to       INTEGER,                   -- NULL = current belief
   contradicts INTEGER,                   -- fact id this one conflicts with
   superseded_by INTEGER,                 -- fact id that replaced this belief
-  enc_ver     INTEGER NOT NULL
+  enc_ver     INTEGER NOT NULL,
+  vec         BLOB                        -- 128-byte hypervector (rebuildable cache)
 );
 CREATE INDEX IF NOT EXISTS fact_by_time ON fact(valid_to, tx_to);
 CREATE INDEX IF NOT EXISTS fact_entity ON fact(subject, predicate);
@@ -81,6 +82,10 @@ CREATE TABLE IF NOT EXISTS tension (
 -- Current belief: exactly the rows no later observation has retired.
 CREATE VIEW IF NOT EXISTS fact_current AS
   SELECT * FROM fact WHERE tx_to IS NULL;
+
+-- Lets the live-only read find current beliefs without scanning the whole
+-- (history-heavy) table, so recall stays O(live) rather than O(total).
+CREATE INDEX IF NOT EXISTS idx_fact_live ON fact(id) WHERE tx_to IS NULL;
 
 CREATE TABLE IF NOT EXISTS job (
   id         INTEGER PRIMARY KEY,

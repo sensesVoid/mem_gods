@@ -40,6 +40,25 @@ def encode_text(text: str, enc: BSCEncoder | None = None) -> bytes:
     return (enc or _default_encoder()).encode_bits(text)
 
 
+def scan_pairs(
+    query: bytes, items: list[tuple[int, bytes]], limit: int = 256
+) -> list[tuple[int, int]]:
+    """Rank ``(id, vector)`` pairs by Hamming distance to ``query``.
+
+    Used when vectors live in SQLite (``fact.vec``): the caller already holds
+    only the live rows, so this is O(live) I/O with no full-file read.
+    """
+    if len(query) != VECTOR_BYTES:
+        raise ValueError(f"query must be {VECTOR_BYTES} bytes, got {len(query)}")
+    if not items or limit <= 0:
+        return []
+    buf = b"".join(vec for _, vec in items)
+    sims = _simd.bulk_similarity(query, buf, len(items), DIMS)
+    pairs = [(items[k][0], round(DIMS * (1.0 - s))) for k, s in enumerate(sims)]
+    pairs.sort(key=lambda p: (p[1], p[0]))
+    return pairs[:limit]
+
+
 class VectorStore:
     """A flat file of packed hypervectors, appended and scanned as a batch."""
 

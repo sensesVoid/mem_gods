@@ -88,13 +88,14 @@ def import_cartridge(path: Path, conn, vectors, scope: str) -> ImportReport:
             episodes += 1
 
         elif entry.kind == KIND_FACT:
+            vec = encode_text(content)
             cursor = conn.execute(
-                "INSERT INTO fact (statement, kind, valid_from, tx_from, enc_ver)"
-                " VALUES (?,?,?,?,?)",
-                (content, "fact", now, now, 1),
+                "INSERT INTO fact (statement, kind, valid_from, tx_from, enc_ver, vec)"
+                " VALUES (?,?,?,?,?,?)",
+                (content, "fact", now, now, 1, vec),
             )
             fact_id = cursor.lastrowid
-            vectors.append(fact_id, encode_text(content))
+            vectors.append(fact_id, vec)
             _record(conn, mem_id, "fact", fact_id, now)
             facts += 1
 

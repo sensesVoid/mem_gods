@@ -1,6 +1,7 @@
-use crate::bsc::{BscEncoder, NGRAM, SEED};
-use crate::scan::VectorStore;
+use crate::bsc::{BscEncoder, DIMS, NGRAM, SEED, VECTOR_BYTES};
+use crate::scan::{scan_blobs, VectorStore};
 use rusqlite::Connection;
+use std::collections::HashMap;
 
 pub const TIER_BUDGETS_T0: usize = 200;
 pub const TIER_BUDGETS_T1: usize = 800;
@@ -89,21 +90,62 @@ pub fn t1(
 ) -> Result<Vec<Hit>, Box<dyn std::error::Error>> {
     let mut hits: Vec<Hit> = Vec::new();
 
-    if !vectors.is_empty() {
-        let mut enc = BscEncoder::new(SEED, NGRAM);
-        let qvec = enc.encode_bits(query);
-        // Scan only current beliefs (tx_to IS NULL). This is exact — the same
-        // Hamming distances as scanning everything — but costs O(live) instead
-        // of O(total), so superseded facts neither slow nor crowd out results.
+    // Prefer vectors stored in the row (fact.vec): O(live) I/O, no full-file
+    // read. Fall back to vectors.bin when the column is absent or the live
+    // rows predate the column.
+    let mut enc = BscEncoder::new(SEED, NGRAM);
+    let qvec = enc.encode_bits(query);
+
+    let mut fact_hits: Vec<Hit> = Vec::new();
+    let mut handled = false;
+    if let Ok(mut stmt) = conn.prepare("SELECT id, statement, vec FROM fact_current") {
+        let rows: Vec<(i64, String, Option<Vec<u8>>)> = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<Vec<u8>>>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        if rows.is_empty() {
+            handled = true;
+        } else if rows.iter().all(|r| {
+            r.2.as_ref()
+                .map(|v| v.len() == VECTOR_BYTES)
+                .unwrap_or(false)
+        }) {
+            let items: Vec<(i64, Vec<u8>)> =
+                rows.iter().map(|r| (r.0, r.2.clone().unwrap())).collect();
+            let distances: HashMap<i64, u32> = scan_blobs(&qvec, &items, RERANK_LIMIT)
+                .into_iter()
+                .collect();
+            for (fact_id, statement, _) in &rows {
+                if let Some(distance) = distances.get(fact_id) {
+                    fact_hits.push(Hit {
+                        kind: "fact",
+                        id: *fact_id,
+                        text: statement.clone(),
+                        score: 1.0 - (*distance as f64) / (DIMS as f64),
+                        tokens: estimate_tokens(statement),
+                    });
+                }
+            }
+            handled = true;
+        }
+    }
+
+    if !handled && !vectors.is_empty() {
+        // Fallback: scan vectors.bin for the live ids, then fetch the top texts.
         let live_ids: Vec<i64> = {
             let mut stmt = conn.prepare("SELECT id FROM fact WHERE tx_to IS NULL")?;
             let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
             rows.collect::<Result<Vec<i64>, _>>()?
         };
-        let scan_res = vectors.scan_ids(&qvec, &live_ids, RERANK_LIMIT);
-        let distances: std::collections::HashMap<i64, u32> = scan_res.into_iter().collect();
-        // Only the top candidates from the scan need their statement text;
-        // fetching all 50K rows was the bottleneck (~90 ms). Query by id.
+        let distances: HashMap<i64, u32> = vectors
+            .scan_ids(&qvec, &live_ids, RERANK_LIMIT)
+            .into_iter()
+            .collect();
         let top_ids: Vec<i64> = distances.keys().copied().collect();
         if !top_ids.is_empty() {
             let placeholders = top_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
@@ -120,17 +162,18 @@ pub fn t1(
             for row in rows {
                 let (fact_id, statement) = row?;
                 if let Some(distance) = distances.get(&fact_id) {
-                    hits.push(Hit {
+                    fact_hits.push(Hit {
                         kind: "fact",
                         id: fact_id,
                         text: statement.clone(),
-                        score: 1.0 - (*distance as f64) / (crate::bsc::DIMS as f64),
+                        score: 1.0 - (*distance as f64) / (DIMS as f64),
                         tokens: estimate_tokens(&statement),
                     });
                 }
             }
         }
     }
+    hits.extend(fact_hits);
 
     let lowered = query.to_lowercase();
     let mut stmt =
@@ -232,6 +275,36 @@ mod tests {
         assert_eq!(hits[0].kind, "skill");
         assert_eq!(hits[0].text, "Run make deploy.");
         assert_eq!(hits[0].score, 1.0);
+    }
+
+    #[test]
+    fn t1_reads_vectors_from_the_row_without_a_sidecar() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE fact (id INTEGER PRIMARY KEY, statement TEXT NOT NULL,
+                                tx_to INTEGER, vec BLOB);
+             CREATE VIEW fact_current AS SELECT * FROM fact WHERE tx_to IS NULL;
+             CREATE TABLE skill (id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                                 body TEXT NOT NULL, trigger_keys TEXT NOT NULL, retired_at INTEGER);
+             CREATE TABLE agent_state (scope TEXT, section TEXT, key TEXT, body TEXT,
+                                       updated_at INTEGER);",
+        )
+        .unwrap();
+        let mut enc = BscEncoder::new(SEED, NGRAM);
+        let statement = "deploy target is staging";
+        conn.execute(
+            "INSERT INTO fact (id, statement, vec) VALUES (1, ?, ?)",
+            rusqlite::params![statement, enc.encode_bits(statement)],
+        )
+        .unwrap();
+
+        let dir = tempdir().unwrap();
+        let hits = t1(&conn, &VectorStore::new(dir.path()), "deploy target", 800).unwrap();
+        assert_eq!(
+            hits.iter().find(|h| h.kind == "fact").map(|h| h.id),
+            Some(1),
+            "a row-stored vector must be scanned without vectors.bin"
+        );
     }
 
     #[test]
