@@ -91,17 +91,107 @@ def test_stop_with_model_extracts_fact(seeded_scope, transcript, stub_model):
 def test_stop_with_model_extracts_every_fact(seeded_scope, transcript):
     import conftest
 
-    model = conftest.StubModel([conftest.FACT_CALL, conftest.FACT_CALL])
+    second = {
+        "name": conftest.FACT_CALL["name"],
+        "arguments": dict(
+            conftest.FACT_CALL["arguments"],
+            statement="releases ship from main",
+            subject="release source",
+            predicate="release_source",
+            object="main",
+        ),
+    }
+    model = conftest.StubModel([conftest.FACT_CALL, second])
     handle({"hook_event_name": "Stop", "transcript_path": str(transcript),
             "cwd": str(seeded_scope), "session_id": "s1"}, model=model)
     conn = open_db(Path(seeded_scope))
     try:
         found = conn.execute(
-            "SELECT count(*) FROM fact WHERE statement='deploy target is fly.io'"
+            "SELECT count(*) FROM fact WHERE statement IN (?,?)",
+            ("deploy target is fly.io", "releases ship from main"),
         ).fetchone()[0]
     finally:
         conn.close()
     assert found == 2
+
+
+def test_fact_records_the_episode_it_came_from(tmp_path):
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(
+        '{"role":"user","content":"the deploy target is fly.io","ts":1}\n'
+        '{"role":"assistant","content":"noted","ts":2}\n',
+        encoding="utf-8",
+    )
+
+    class OnlyFlyIo:
+        def call(self, tools, prompt):
+            if "fly.io" not in prompt:
+                return []
+            return [{"arguments": {
+                "statement": "the deploy target is fly.io",
+                "subject": "deploy target", "predicate": "deploy_target",
+                "object": "fly.io", "confidence": 0.9,
+            }}]
+
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript),
+            "cwd": str(tmp_path)}, model=OnlyFlyIo())
+
+    conn = open_db(tmp_path)
+    try:
+        row = conn.execute(
+            "SELECT e.raw FROM fact f JOIN episode e ON e.id = f.episode_id"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row is not None and "fly.io" in row["raw"]
+
+
+def test_a_restated_fact_is_stored_once(tmp_path):
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(
+        '{"role":"user","content":"the deploy target is fly.io","ts":1}\n'
+        '{"role":"assistant","content":"so the deploy target is fly.io","ts":2}\n',
+        encoding="utf-8",
+    )
+
+    class Always:
+        def call(self, tools, prompt):
+            return [{"arguments": {
+                "statement": "the deploy target is fly.io",
+                "subject": "deploy target", "predicate": "deploy_target",
+                "object": "fly.io", "confidence": 0.9,
+            }}]
+
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript),
+            "cwd": str(tmp_path)}, model=Always())
+
+    conn = open_db(tmp_path)
+    try:
+        found = conn.execute(
+            "SELECT count(*) FROM fact WHERE statement='the deploy target is fly.io'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert found == 1
+
+
+def test_stored_tool_output_is_redacted(tmp_path):
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(
+        '{"role":"user","content":"key is AKIAIOSFODNN7EXAMPLE","ts":1}\n',
+        encoding="utf-8",
+    )
+
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript),
+            "cwd": str(tmp_path)})
+
+    conn = open_db(tmp_path)
+    try:
+        raw = conn.execute("SELECT raw FROM episode").fetchone()["raw"]
+    finally:
+        conn.close()
+    assert "AKIAIOSFODNN7EXAMPLE" not in raw
+    assert "[REDACTED]" in raw
 
 
 def test_session_start_warns_on_stderr_when_degraded(seeded_scope, capsys):

@@ -27,6 +27,22 @@ def is_indexable(store_type: str, kind: str) -> bool:
     return store_type == "memory"
 
 
+REDACTED = "[REDACTED]"
+
+
+def redact(text: str) -> str:
+    """Replace credential shapes with a marker, for text we must still store.
+
+    Raw transcript text is kept for extraction and provenance; a key that
+    appeared in a tool result must not sit in the database forever.
+    """
+    if not text:
+        return text
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub(REDACTED, text)
+    return text
+
+
 def looks_sensitive(text: str) -> bool:
     """True when text carries a credential or personal data."""
     if not text:

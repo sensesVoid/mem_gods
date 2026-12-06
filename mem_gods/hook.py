@@ -15,9 +15,9 @@ from pathlib import Path
 
 from mem_gods.db import UnsupportedStorage, open_db
 from mem_gods.extract import extract
-from mem_gods.guard import looks_sensitive
+from mem_gods.guard import looks_sensitive, redact
 from mem_gods.health import problems as health_problems
-from mem_gods.maintenance import backfill_row_vectors
+from mem_gods.maintenance import backfill_row_vectors, prune_if_due
 from mem_gods.recall import recall, record_delivery
 from mem_gods.render import render_context
 from mem_gods.scope import resolve_scope
@@ -26,6 +26,9 @@ from mem_gods.transcript import Turn, read_since
 from mem_gods.vectors import ENC_VER, VectorStore, encode_text
 
 HANDLED = ("SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "PostToolUse")
+
+# One Stop should not grind through a huge backlog; the next one continues.
+EXTRACT_EPISODE_CAP = 8
 
 
 def _report_health(conn, scope_dir) -> None:
@@ -76,10 +79,17 @@ def _append_episodes(conn, scope: str, event: dict, now: int) -> int:
 
     session = str(event.get("session_id") or "session")
     for turn in turns:
+        # Harnesses disagree about the unit and presence of ``ts`` (seconds,
+        # milliseconds, or nothing). An implausible value would sort the turn
+        # into the past and retention would delete it on the next prune, so
+        # fall back to the event time instead of trusting it.
+        created = turn.ts
+        if not now - 86_400_000 <= created <= now + 60_000:
+            created = now
         conn.execute(
             "INSERT INTO episode (scope, session, created_at, role, kind, raw, enc_ver)"
             " VALUES (?,?,?,?,?,?,?)",
-            (scope, session, turn.ts or now, turn.role, "turn", turn.text, ENC_VER),
+            (scope, session, created, turn.role, "turn", redact(turn.text), ENC_VER),
         )
 
     if new_offset != offset:
@@ -118,38 +128,65 @@ def _enqueue_extract(conn, scope: str, now: int, reason: str) -> None:
     )
 
 
+def _pending_episodes(conn, scope: str) -> int:
+    row = conn.execute(
+        "SELECT count(*) FROM episode WHERE scope=? AND consumed_at IS NULL",
+        (scope,),
+    ).fetchone()
+    return int(row[0])
+
+
 def _extract_new_episodes(conn, scope: str, model, vectors, now: int) -> int:
-    """Turn episodes no fact points at into facts. Safe to re-run."""
+    """Turn unread episodes into facts, one episode at a time.
+
+    Extracting per episode is what makes ``fact.episode_id`` true provenance:
+    a batch call cannot say which turn a fact came from, and stamping them all
+    with the first episode made every later episode look unread, so it was
+    extracted again on the next Stop and wrote duplicate facts.
+
+    ``consumed_at`` is the real cursor, independent of whether the model found
+    anything, so an episode with no durable fact is not re-read forever. The
+    cap bounds the work a single Stop does on a backlog.
+    """
     rows = conn.execute(
         "SELECT id, role, raw, created_at FROM episode"
-        " WHERE scope=?"
-        "   AND id NOT IN (SELECT episode_id FROM fact WHERE episode_id IS NOT NULL)"
-        " ORDER BY created_at, id",
-        (scope,),
+        " WHERE scope=? AND consumed_at IS NULL"
+        " ORDER BY created_at, id LIMIT ?",
+        (scope, EXTRACT_EPISODE_CAP),
     ).fetchall()
     if not rows:
         return 0
 
-    turns = [Turn(row["role"] or "", row["raw"], int(row["created_at"])) for row in rows]
-    origin = int(rows[0]["id"])
-
     written = 0
-    for fact in extract(turns, model):
-        if looks_sensitive(fact.statement):
-            continue
-        vec = encode_text(fact.statement)
-        cursor = conn.execute(
-            "INSERT INTO fact (episode_id, statement, subject, predicate, object,"
-            " kind, valid_from, tx_from, enc_ver, vec) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (origin, fact.statement, fact.subject, fact.predicate, fact.object,
-             "fact", now, now, ENC_VER, vec),
+    for row in rows:
+        episode_id = int(row["id"])
+        turn = Turn(row["role"] or "", row["raw"], int(row["created_at"]))
+        for fact in extract([turn], model):
+            if looks_sensitive(fact.statement):
+                continue
+            # User and assistant turns often state the same thing, and a
+            # re-stated belief is the same belief: keep one live copy.
+            if conn.execute(
+                "SELECT 1 FROM fact WHERE statement=? AND tx_to IS NULL",
+                (fact.statement,),
+            ).fetchone():
+                continue
+            vec = encode_text(fact.statement)
+            cursor = conn.execute(
+                "INSERT INTO fact (episode_id, statement, subject, predicate, object,"
+                " kind, valid_from, tx_from, enc_ver, vec) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (episode_id, fact.statement, fact.subject, fact.predicate, fact.object,
+                 "fact", now, now, ENC_VER, vec),
+            )
+            fact_id = cursor.lastrowid
+            vectors.append(fact_id, vec)
+            written += 1
+            if fact.contradicts is not None:
+                apply_correction(conn, fact.contradicts, fact_id,
+                                 source="inferred", confidence=fact.confidence)
+        conn.execute(
+            "UPDATE episode SET consumed_at=? WHERE id=?", (now, episode_id)
         )
-        fact_id = cursor.lastrowid
-        vectors.append(fact_id, vec)
-        written += 1
-        if fact.contradicts is not None:
-            apply_correction(conn, fact.contradicts, fact_id,
-                             source="inferred", confidence=fact.confidence)
     return written
 
 
@@ -177,7 +214,7 @@ def handle(event: dict, model=None) -> dict:
             hits = recall(conn, vectors, scope, event.get("prompt") or "", tier="T1")
             text = render_context(hits)
             session = str(event.get("session_id") or "session")
-            record_delivery(conn, _next_turn_id(conn, session), hits, "T1")
+            record_delivery(conn, _next_turn_id(conn, session), hits, "T1", now)
             return _context(name, text)
 
         if name in ("PostToolUse", "PreCompact"):
@@ -187,7 +224,8 @@ def handle(event: dict, model=None) -> dict:
         if name == "Stop":
             _append_episodes(conn, scope, event, now)
             if model is None:
-                _enqueue_extract(conn, scope, now, "no extractor configured")
+                if _pending_episodes(conn, scope):
+                    _enqueue_extract(conn, scope, now, "no extractor configured")
             else:
                 try:
                     _extract_new_episodes(conn, scope, model, vectors, now)
@@ -198,6 +236,7 @@ def handle(event: dict, model=None) -> dict:
             # nobody has to run a migration command.
             with suppress(Exception):  # maintenance must never break the session
                 backfill_row_vectors(conn)
+                prune_if_due(conn, now)
             return {}
     finally:
         conn.close()

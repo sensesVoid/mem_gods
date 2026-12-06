@@ -155,14 +155,17 @@ def recall(
     return _t1(conn, vectors, cleaned, budget)
 
 
-def record_delivery(conn, turn_id: str, hits: list[Hit], tier: str) -> None:
+def record_delivery(
+    conn, turn_id: str, hits: list[Hit], tier: str, created_at: int | None = None
+) -> None:
     """Append the audit/tuning rows for what the model actually received."""
     conn.executemany(
         "INSERT INTO delivery"
-        " (turn_id, tier, item_kind, item_id, rank, tokens, utility_at_delivery)"
-        " VALUES (?,?,?,?,?,?,?)",
+        " (turn_id, tier, item_kind, item_id, rank, tokens, utility_at_delivery,"
+        "  created_at)"
+        " VALUES (?,?,?,?,?,?,?,?)",
         [
-            (str(turn_id), tier, h.kind, h.id, rank, h.tokens, None)
+            (str(turn_id), tier, h.kind, h.id, rank, h.tokens, None, created_at)
             for rank, h in enumerate(hits)
         ],
     )

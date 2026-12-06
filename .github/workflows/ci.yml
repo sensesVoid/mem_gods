@@ -6,21 +6,26 @@ on:
   pull_request:
     branches: [main]
 
+# The build only reads the checkout. Anything that needs more asks for it
+# explicitly at the job or step level.
+permissions:
+  contents: read
+
 jobs:
   python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Actions are pinned to commit SHAs: a moved tag is code execution with
+      # the repository token.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable
         with:
           toolchain: "1.97.1"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install maturin pytest ruff
+      - name: Install build tools
+        run: pip install "maturin==1.16.0" "pytest==9.2.0" "ruff==0.17.5" "pip-audit==2.10.1"
       - name: Build (maturin)
         run: maturin build
       - name: Install wheel
@@ -29,12 +34,16 @@ jobs:
         run: ruff check .
       - name: Tests
         run: python -m pytest -q
+      - name: Audit runtime dependencies
+        run: |
+          python -c "from importlib.metadata import requires; print('\n'.join(requires('mem_gods') or []))" > /tmp/requirements.txt
+          python -m pip_audit --requirement /tmp/requirements.txt
 
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable
         with:
           toolchain: "1.97.1"
           components: rustfmt, clippy
@@ -46,3 +55,7 @@ jobs:
         run: cargo test
       - name: Release build
         run: cargo build --release
+      - name: Audit dependencies
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit

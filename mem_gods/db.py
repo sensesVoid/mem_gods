@@ -46,6 +46,27 @@ def _migrate(conn: sqlite3.Connection) -> None:
     fact_cols = {row[1] for row in conn.execute("PRAGMA table_info(fact)")}
     if "vec" not in fact_cols:
         conn.execute("ALTER TABLE fact ADD COLUMN vec BLOB")
+
+    episode_cols = {row[1] for row in conn.execute("PRAGMA table_info(episode)")}
+    if "consumed_at" not in episode_cols:
+        conn.execute("ALTER TABLE episode ADD COLUMN consumed_at INTEGER")
+        # The old batch extractor processed episodes in id order and stamped
+        # every fact with the first of them, so everything up to the newest
+        # referenced episode is already done. Mark it, or the upgrade would
+        # re-extract (and duplicate) the whole history on the next Stop.
+        conn.execute(
+            "UPDATE episode SET consumed_at = CAST(strftime('%s','now') AS INTEGER) * 1000"
+            " WHERE consumed_at IS NULL AND id <= COALESCE("
+            "  (SELECT MAX(episode_id) FROM fact WHERE episode_id IS NOT NULL), 0)"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_episode_unconsumed"
+        " ON episode(scope, created_at) WHERE consumed_at IS NULL"
+    )
+
+    delivery_cols = {row[1] for row in conn.execute("PRAGMA table_info(delivery)")}
+    if "created_at" not in delivery_cols:
+        conn.execute("ALTER TABLE delivery ADD COLUMN created_at INTEGER")
     # The view's ``*`` was expanded when it was created, so a pre-vec view does
     # not expose the new column. Recreate it if needed.
     view_cols = {row[1] for row in conn.execute("PRAGMA table_info(fact_current)")}

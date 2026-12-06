@@ -11,9 +11,12 @@ CREATE TABLE IF NOT EXISTS episode (
   kind        TEXT,                      -- turn | tool | precompact
   raw         TEXT    NOT NULL,          -- immutable
   enc_ver     INTEGER NOT NULL,
-  deleted_at  INTEGER
+  deleted_at  INTEGER,
+  consumed_at INTEGER                 -- NULL until the extractor read it
 );
 CREATE INDEX IF NOT EXISTS episode_time ON episode(scope, created_at);
+-- The partial index over consumed_at is created in db._migrate, after the
+-- column is guaranteed to exist on databases built by older versions.
 
 CREATE TABLE IF NOT EXISTS fact (
   id          INTEGER PRIMARY KEY,
@@ -36,6 +39,10 @@ CREATE TABLE IF NOT EXISTS fact (
 );
 CREATE INDEX IF NOT EXISTS fact_by_time ON fact(valid_to, tx_to);
 CREATE INDEX IF NOT EXISTS fact_entity ON fact(subject, predicate);
+-- Makes "do we already believe this statement?" a point lookup, so the
+-- extractor can skip a fact it has seen before instead of storing it twice.
+CREATE INDEX IF NOT EXISTS idx_fact_statement ON fact(statement)
+  WHERE tx_to IS NULL;
 
 CREATE TABLE IF NOT EXISTS skill (
   id               INTEGER PRIMARY KEY,
@@ -122,5 +129,12 @@ CREATE TABLE IF NOT EXISTS delivery (
   item_id             INTEGER NOT NULL,
   rank                INTEGER,
   tokens              INTEGER,
-  utility_at_delivery REAL
+  utility_at_delivery REAL,
+  created_at          INTEGER            -- unix ms, for retention
+);
+
+-- Small key/value store for maintenance bookkeeping (last prune, etc.).
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );

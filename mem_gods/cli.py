@@ -88,9 +88,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             print(report["settings_json"])
             return 0
-        added = report["added"]
-        detail = f" ({', '.join(added)})" if added else ""
-        state = "added to" if added else "already present in"
+        added, updated = report["added"], report["updated"]
+        if added:
+            state, events = "added to", added
+        elif updated:
+            state, events = "updated in", updated
+        else:
+            state, events = "already present in", []
+        detail = f" ({', '.join(events)})" if events else ""
         print(f"mem-gods: hooks {state} {report['settings']}{detail}")
         print("mem-gods: ready - start a new session; no other setup to remember")
         return 0
