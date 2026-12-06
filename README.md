@@ -33,11 +33,10 @@ No tool call required. No vector DB to run. No API keys.
 
 | Area | Status |
 |---|---|
-| Python package (`mem_gods`) | Stable |
-| Rust hook (`mem-gods-hook`) | Stable (byte-identical to Python on T0/T1) |
+| Rust hook (`mem-gods-hook`) | Stable — single build, SIMD |
 | Cross-platform release binaries | Shipping (Linux, macOS, Windows) |
-| Needle (Stop-path extractor) | Built in (Cactus 4) |
-| Hybrid 1M scale path | Planned (`docs/` — local only) |
+| Stop-path extractor (Needle / Cactus 4) | Built in |
+| Hybrid 1M scale path | Planned (local only) |
 
 **Current version:** `0.1.0`
 
@@ -57,24 +56,18 @@ below. If you're a systems person, jump to [Architecture](#architecture).
 
 ### Install
 
-```bash
-pip install mem_gods
-```
-
-That's it — Needle (the Stop-path extractor) ships with the package now.
-
-Want the Rust hook binary (faster, recommended for production)?
+One build. One binary. Rust (SIMD).
 
 ```bash
-# Download from the latest release:
-# https://github.com/sensesVoid/mem_gods/releases
-```
-
-Or build it yourself:
-
-```bash
+# Build from source
 cargo build --release
 ```
+
+Or grab a prebuilt binary for your platform from the latest release:
+
+- https://github.com/sensesVoid/mem_gods/releases
+
+(Windows, macOS, Linux — x86_64 and aarch64.)
 
 ### Use
 
@@ -91,14 +84,16 @@ The hook runs on `Stop` events and writes durable facts automatically — no man
 
 ## Architecture
 
+Single build: a Rust binary (`mem-gods-hook`) that opens the SQLite store
+read-only and writes no `delivery` rows. The hypervector sidecar
+(`vectors.bin`, 128 bytes per fact) is a derived cache that can be rebuilt
+from the facts at any time.
+
 ```
 ┌─────────────────────────────────────────────────────┐
-│  Python: mem_gods  (extract, needle, recall, …)     │
+│  mem-gods-hook (Rust, SIMD)                         │
 │  └─ SQLite = truth  (facts, skills, state, episodes) │
 │  └─ vectors.bin = 128-byte HDC sidecar (rerank)     │
-└─────────────────────────────────────────────────────┘
-┌─────────────────────────────────────────────────────┐
-│  Rust: mem-gods-hook  (Stop path, byte-identical)   │
 │  └─ opens DB read-only, writes no delivery rows     │
 └─────────────────────────────────────────────────────┘
 ```
@@ -114,9 +109,7 @@ The hook runs on `Stop` events and writes durable facts automatically — no man
 
 | Component | Version |
 |---|---|
-| `mem_gods` (Python) | 0.1.0 |
 | `mem-gods-hook` (Rust) | 0.1.0 |
-| Python | ≥ 3.10 |
 | Rust toolchain (pinned) | 1.97.1 |
 
 ## Links
