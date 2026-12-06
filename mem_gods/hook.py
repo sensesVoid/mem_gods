@@ -30,6 +30,10 @@ HANDLED = ("SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "PostToolUs
 
 # One Stop should not grind through a huge backlog; the next one continues.
 EXTRACT_EPISODE_CAP = 8
+# Session start is on the critical path: a queued extraction gets this long
+# before the rest waits for the next session. A single model call cannot be
+# interrupted, so the real worst case is one call plus this budget.
+DRAIN_BUDGET_S = 2.0
 
 
 def _report_health(conn, scope_dir) -> None:
@@ -148,7 +152,9 @@ def _pending_episodes(conn, scope: str) -> int:
     return int(row[0])
 
 
-def _extract_new_episodes(conn, scope: str, model, vectors, now: int) -> int:
+def _extract_new_episodes(
+    conn, scope: str, model, vectors, now: int, deadline: float | None = None
+) -> int:
     """Turn unread episodes into facts, one episode at a time.
 
     Extracting per episode is what makes ``fact.episode_id`` true provenance:
@@ -158,7 +164,10 @@ def _extract_new_episodes(conn, scope: str, model, vectors, now: int) -> int:
 
     ``consumed_at`` is the real cursor, independent of whether the model found
     anything, so an episode with no durable fact is not re-read forever. The
-    cap bounds the work a single Stop does on a backlog.
+    cap bounds the work a single Stop does on a backlog. ``deadline`` (a
+    ``time.monotonic`` value) stops between episodes, leaving the rest unread
+    so whoever called can pick them up later; it never abandons a turn that is
+    already half-processed.
     """
     rows = conn.execute(
         "SELECT id, role, raw, created_at FROM episode"
@@ -171,6 +180,8 @@ def _extract_new_episodes(conn, scope: str, model, vectors, now: int) -> int:
 
     written = 0
     for row in rows:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
         episode_id = int(row["id"])
         turn = Turn(row["role"] or "", row["raw"], int(row["created_at"]))
         for fact in extract([turn], model):
@@ -216,9 +227,12 @@ def _drain_extract_jobs(conn, scope: str, vectors, now: int, model=None) -> int:
     A failed Stop is followed by a new session, so ``SessionStart`` is the one
     event that is guaranteed to come around again: it is where queued work is
     picked up without asking anyone to run a command. It costs a single
-    indexed lookup when the queue is empty, and one bounded batch when it is
-    not. Failures are counted so a permanently broken extractor is abandoned
-    instead of retried forever. This must never raise into the session.
+    indexed lookup when the queue is empty, and one batch capped by both
+    ``EXTRACT_EPISODE_CAP`` and ``DRAIN_BUDGET_S`` when it is not, so a slow
+    model delays one session instead of every one. Whatever is left stays
+    queued for the next session. Failures are counted so a permanently broken
+    extractor is abandoned instead of retried forever. This must never raise
+    into the session.
     """
     job = _pending_extract_job(conn)
     if job is None:
@@ -229,8 +243,9 @@ def _drain_extract_jobs(conn, scope: str, vectors, now: int, model=None) -> int:
         if model is None:
             return 0  # still no way to extract; the job waits, untouched
 
+    deadline = time.monotonic() + DRAIN_BUDGET_S
     try:
-        written = _extract_new_episodes(conn, scope, model, vectors, now)
+        written = _extract_new_episodes(conn, scope, model, vectors, now, deadline)
     except Exception as exc:  # noqa: BLE001  a retry must never break session start
         attempts = int(job["attempts"]) + 1
         # done_at stays NULL on failure: that is what distinguishes a job that
@@ -246,6 +261,10 @@ def _drain_extract_jobs(conn, scope: str, vectors, now: int, model=None) -> int:
         )
         return 0
 
+    # Time ran out (or the batch cap left a backlog): that is progress, not
+    # failure, so the job stays open without spending an attempt.
+    if _pending_episodes(conn, scope):
+        return written
     conn.execute(
         "UPDATE job SET attempts=attempts+1, done_at=? WHERE id=?",
         (now, job["id"]),

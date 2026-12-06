@@ -359,3 +359,49 @@ def test_retention_runs_from_stop_once_a_day(tmp_path, monkeypatch):
         assert int(conn.execute("SELECT value FROM meta WHERE key='prune_at'").fetchone()[0]) == before
     finally:
         conn.close()
+
+
+def test_session_start_stops_draining_when_the_budget_is_spent(tmp_path, monkeypatch):
+    import types
+
+    clock = {"time": 1_700_000_000.0, "monotonic": 0.0}
+    monkeypatch.setattr(hook_module, "time", types.SimpleNamespace(
+        time=lambda: clock["time"], monotonic=lambda: clock["monotonic"]))
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(
+        "".join(
+            f'{{"role":"user","content":"turn {i}","ts":1}}\n' for i in range(3)
+        ),
+        encoding="utf-8",
+    )
+    scope = tmp_path / "scope"
+    handle({"hook_event_name": "Stop", "transcript_path": str(transcript),
+            "cwd": str(scope)})
+
+    class Slow:
+        def call(self, tools, prompt):
+            clock["monotonic"] += hook_module.DRAIN_BUDGET_S  # every call eats the budget
+            return []
+
+    handle({"hook_event_name": "SessionStart", "cwd": str(scope)}, model=Slow())
+
+    conn = open_db(scope)
+    try:
+        unread = conn.execute(
+            "SELECT count(*) FROM episode WHERE consumed_at IS NULL"
+        ).fetchone()[0]
+        job = conn.execute("SELECT attempts, done_at FROM job").fetchone()
+    finally:
+        conn.close()
+    assert unread == 2  # exactly one episode started, the rest deferred
+    assert job["attempts"] == 0 and job["done_at"] is None  # progress, not failure
+
+    # The next session continues where the deadline left off.
+    handle({"hook_event_name": "SessionStart", "cwd": str(scope)}, model=Slow())
+    conn = open_db(scope)
+    try:
+        assert conn.execute(
+            "SELECT count(*) FROM episode WHERE consumed_at IS NULL"
+        ).fetchone()[0] == 1
+    finally:
+        conn.close()
