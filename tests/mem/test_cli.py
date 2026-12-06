@@ -1,0 +1,51 @@
+"""mem-gods compact: backfill row vectors and rebuild the sidecar."""
+
+from mem_gods.cli import compact
+from mem_gods.db import open_db
+from mem_gods.vectors import VECTOR_BYTES, VectorStore, encode_text
+
+
+def _seed(scope_dir):
+    conn = open_db(scope_dir)
+
+    def add(fact_id, statement, with_vec):
+        vec = encode_text(statement) if with_vec else None
+        conn.execute(
+            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, enc_ver, vec)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (fact_id, statement, "fact", 1, 1, 1, vec),
+        )
+
+    add(1, "The deploy target is staging.", with_vec=True)
+    add(2, "Releases ship from main.", with_vec=False)
+    add(4, "Storage is Postgres.", with_vec=True)  # id 3 is a gap
+    conn.commit()
+    conn.close()
+
+
+def test_compact_backfills_and_rebuilds_sidecar(tmp_path):
+    scope = tmp_path / "scope"
+    _seed(scope)
+
+    report = compact(scope)
+    assert report["backfilled"] == 1
+
+    conn = open_db(scope)
+    rows = conn.execute("SELECT id, vec FROM fact ORDER BY id").fetchall()
+    assert all(r["vec"] is not None for r in rows)
+    assert {r["id"]: bytes(r["vec"]) for r in rows}[2] == encode_text(
+        "Releases ship from main."
+    )
+    conn.close()
+
+    vs = VectorStore(scope / "vectors.bin")
+    assert len(vs) == 4                     # dense through the highest id
+    assert vs.get(2) == encode_text("Releases ship from main.")
+    assert vs.get(3) == bytes(VECTOR_BYTES)  # gap filled with a zero record
+
+
+def test_compact_is_idempotent(tmp_path):
+    scope = tmp_path / "scope"
+    _seed(scope)
+    compact(scope)
+    assert compact(scope)["backfilled"] == 0

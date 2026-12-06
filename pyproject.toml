@@ -9,6 +9,9 @@ description = "Push-based memory for LLM agents: SQLite as truth, HDC as a bound
 requires-python = ">=3.10"
 dependencies = ["sqac>=1.5.5", "cactus-compute>=4.3"]
 
+[project.scripts]
+mem-gods = "mem_gods.cli:main"
+
 [tool.maturin]
 manifest-path = "mem-gods-hook/Cargo.toml"
 bindings = "pyo3"
