@@ -97,6 +97,14 @@ def import_cartridge(path: Path, conn, vectors, scope: str) -> ImportReport:
             episodes += 1
 
         elif entry.kind == KIND_FACT:
+            # A cartridge can repeat what extraction already wrote, and the
+            # same live statement is one belief: keep the existing row rather
+            # than a second copy that doubles its weight in recall.
+            if conn.execute(
+                "SELECT 1 FROM fact WHERE statement=? AND tx_to IS NULL", (content,)
+            ).fetchone():
+                skipped += 1
+                continue
             vec = encode_text(content)
             cursor = conn.execute(
                 "INSERT INTO fact (statement, kind, valid_from, tx_from, enc_ver, vec)"

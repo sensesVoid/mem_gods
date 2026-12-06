@@ -45,3 +45,55 @@ def test_secret_facts_are_refused_and_prose_is_redacted(tmp_path, tmp_db):
     raw = conn.execute("SELECT raw FROM episode").fetchone()["raw"]
     assert "AKIAIOSFODNN7EXAMPLE" not in raw
     assert "[REDACTED]" in raw
+
+
+def test_a_fact_already_live_is_not_stored_twice(tmp_path, tmp_db):
+    import conftest
+    from sqac.format import CartridgeHeader, write_cartridge
+
+    conn = tmp_db[0]
+    conn.execute(
+        "INSERT INTO fact (statement, kind, valid_from, tx_from, enc_ver)"
+        " VALUES (?,?,?,?,?)",
+        ("Deploy target is staging.", "fact", 1, 1, 1),
+    )
+    path = tmp_path / "duplicate.sqac"
+    write_cartridge(path, CartridgeHeader(name="duplicate"), {}, [
+        conftest._cartridge_entry(
+            conftest.KIND_FACT, "Deploy target is staging.", "d1"
+        ),
+    ])
+
+    rep = import_cartridge(path, *tmp_db, scope="test")
+
+    assert rep.facts == 0
+    assert rep.skipped == 1
+    count = conn.execute(
+        "SELECT count(*) FROM fact WHERE statement='Deploy target is staging.'"
+    ).fetchone()[0]
+    assert count == 1
+
+
+def test_a_superseded_identical_statement_does_not_block_the_import(tmp_path, tmp_db):
+    import conftest
+    from sqac.format import CartridgeHeader, write_cartridge
+
+    conn = tmp_db[0]
+    conn.execute(
+        "INSERT INTO fact (statement, kind, valid_from, tx_from, tx_to, enc_ver)"
+        " VALUES (?,?,?,?,?,?)",
+        ("Deploy target is staging.", "fact", 1, 1, 2, 1),
+    )
+    from mem_gods.vectors import encode_text
+
+    tmp_db[1].append(1, encode_text("Deploy target is staging."))
+    path = tmp_path / "again.sqac"
+    write_cartridge(path, CartridgeHeader(name="again"), {}, [
+        conftest._cartridge_entry(
+            conftest.KIND_FACT, "Deploy target is staging.", "a1"
+        ),
+    ])
+
+    rep = import_cartridge(path, *tmp_db, scope="test")
+
+    assert rep.facts == 1  # the old row is history, not a live duplicate
