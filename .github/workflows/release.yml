@@ -117,10 +117,18 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           path: artifacts
+      # Flatten the per-target artifact directories into one flat dist/ so the
+      # publish action sees only wheel files (it chokes on subdirectories).
+      - name: Collect wheels
+        shell: bash
+        run: |
+          mkdir -p dist
+          find artifacts -name '*.whl' -exec cp {} dist/ \;
+          ls -la dist
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: artifacts
+          packages-dir: dist
           # Skip already-uploaded files so a re-run of a partial release
           # (e.g. one wheel failed) does not fail the whole job.
           skip-existing: true
