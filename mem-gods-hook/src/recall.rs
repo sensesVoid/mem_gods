@@ -451,7 +451,6 @@ pub fn t1(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
 
     #[test]
     fn tokens_are_a_quarter_of_the_characters_with_a_floor_of_one() {
@@ -500,14 +499,8 @@ mod tests {
             [],
         )
         .unwrap();
-        let dir = tempdir().unwrap();
 
-        let hits = t1(
-            &conn,
-            "follow skill 7 please",
-            800,
-        )
-        .unwrap();
+        let hits = t1(&conn, "follow skill 7 please", 800).unwrap();
         let skills = skill_hits(&hits);
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].id, 7);
@@ -543,8 +536,6 @@ mod tests {
             )
             .unwrap();
         }
-        let dir = tempdir().unwrap();
-
         let hits = t1(&conn, "deploy", 800).unwrap();
         assert_eq!(skill_hits(&hits).len(), 1);
     }
