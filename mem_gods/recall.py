@@ -58,8 +58,8 @@ def estimate_tokens(text: str) -> int:
 
 
 _SKILL_REF = re.compile(r"\bskills?\s*#?\s*(\d+)\b", re.IGNORECASE)
-_WORD = re.compile(r"[a-z0-9]+")
-_FTS_TOKEN = re.compile(r"[a-z0-9]{2,}")
+_WORD = re.compile(r"[^\W_]+", re.UNICODE)
+_FTS_TOKEN = re.compile(r"[^\W_]{2,}", re.UNICODE)
 
 
 def _skill_refs(query: str) -> list[int]:

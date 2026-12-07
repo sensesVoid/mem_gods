@@ -88,8 +88,14 @@ def docs_watch(
     interval: float = 2.0,
     iterations: int | None = None,
     as_json: bool = False,
+    once: bool = False,
 ) -> int:
-    """Ingest and report on a loop; Ctrl-C exits cleanly."""
+    """Ingest and report on a loop; Ctrl-C exits cleanly.
+
+    ``once`` runs a single cycle and returns, which is what ``--once`` uses.
+    """
+    if once:
+        iterations = 1
     try:
         while iterations is None or iterations > 0:
             _print_docs_report(docs_status(scope_dir, do_ingest=True), as_json)
@@ -175,6 +181,11 @@ def main(argv: list[str] | None = None) -> int:
         help="ingest and report repeatedly until Ctrl-C",
     )
     p_docs.add_argument(
+        "--once",
+        action="store_true",
+        help="run a single ingest/report cycle and exit (implies --watch)",
+    )
+    p_docs.add_argument(
         "--interval",
         type=float,
         default=2.0,
@@ -247,8 +258,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "docs":
         scope = args.scope.expanduser() if args.scope else resolve_scope(Path.cwd())
-        if args.watch:
-            return docs_watch(scope, args.interval, as_json=args.json)
+        if args.watch or args.once:
+            return docs_watch(
+                scope, args.interval, as_json=args.json, once=args.once
+            )
         _print_docs_report(docs_status(scope, do_ingest=args.ingest), args.json)
     return 0
 

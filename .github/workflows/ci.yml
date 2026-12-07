@@ -34,6 +34,8 @@ jobs:
         run: ruff check .
       - name: Tests
         run: python -m pytest -q
+      - name: Extraction eval
+        run: python scripts/eval_extraction.py
       - name: Audit runtime dependencies
         run: |
           python -c "from importlib.metadata import requires; print('\n'.join(requires('mem_gods') or []))" > /tmp/requirements.txt

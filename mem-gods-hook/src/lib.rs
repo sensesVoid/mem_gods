@@ -12,6 +12,6 @@ use pyo3::prelude::*;
 #[pymodule]
 fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Expose the Rust library as a Python module. Add functions here as needed.
-    m.add("__version__", "1.0.0")?;
+    m.add("__version__", "1.0.1")?;
     Ok(())
 }

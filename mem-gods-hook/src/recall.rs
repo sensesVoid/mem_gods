@@ -38,9 +38,9 @@ pub fn estimate_tokens(text: &str) -> usize {
 }
 
 fn words_of(text: &str) -> std::collections::HashSet<String> {
-    text.split(|c: char| !c.is_ascii_alphanumeric())
+    text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
-        .map(|w| w.to_ascii_lowercase())
+        .map(|w| w.to_lowercase())
         .collect()
 }
 
@@ -48,12 +48,12 @@ fn words_of(text: &str) -> std::collections::HashSet<String> {
 /// ``released`` and a multi-word key is more specific than a single word.
 fn phrase_in(key: &str, words: &std::collections::HashSet<String>) -> bool {
     let mut any = false;
-    for part in key.split(|c: char| !c.is_ascii_alphanumeric()) {
+    for part in key.split(|c: char| !c.is_alphanumeric()) {
         if part.chars().count() < 3 {
             continue;
         }
         any = true;
-        if !words.contains(&part.to_ascii_lowercase()) {
+        if !words.contains(&part.to_lowercase()) {
             return false;
         }
     }
@@ -64,7 +64,7 @@ fn phrase_in(key: &str, words: &std::collections::HashSet<String>) -> bool {
 fn skill_refs(query: &str) -> Vec<i64> {
     let tokens: Vec<String> = query
         .split_whitespace()
-        .map(|t| t.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '#'))
+        .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric() && c != '#'))
         .filter(|t| !t.is_empty())
         .map(|t| t.to_ascii_lowercase())
         .collect();
@@ -171,9 +171,9 @@ pub fn t0(conn: &Connection, scope: &str, budget: usize) -> rusqlite::Result<Vec
 }
 
 fn fts_query(text: &str) -> String {
-    text.split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|token| token.len() >= 2)
-        .map(|token| format!("\"{}\"", token.to_ascii_lowercase()))
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|token| token.chars().count() >= 2)
+        .map(|token| format!("\"{}\"", token.to_lowercase()))
         .collect::<Vec<_>>()
         .join(" OR ")
 }

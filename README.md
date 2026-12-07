@@ -10,7 +10,7 @@
 [![CI](https://github.com/sensesVoid/mem_gods/actions/workflows/ci.yml/badge.svg)](https://github.com/sensesVoid/mem_gods/actions/workflows/ci.yml)
 [![Release](https://github.com/sensesVoid/mem_gods/actions/workflows/release.yml/badge.svg)](https://github.com/sensesVoid/mem_gods/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](https://github.com/sensesVoid/mem_gods/releases)
+[![Version](https://img.shields.io/badge/version-1.0.1-blue.svg)](https://github.com/sensesVoid/mem_gods/releases)
 [![PyPI](https://img.shields.io/pypi/v/mem_gods.svg)](https://pypi.org/project/mem_gods/)
 
 ---
@@ -43,7 +43,7 @@ No tool call required. No vector DB to run. No API keys.
 | Stop-path extractor (Needle / Cactus 4) | Built in |
 | Large-scope read path | Shipped — O(live) row-vector scan, no ANN |
 
-**Current version:** `1.0.0`
+**Current version:** `1.0.1`
 
 ## Benchmarks
 
@@ -140,6 +140,7 @@ mem-gods docs               # counts for docs, chunks, links, missing vectors
 mem-gods docs --ingest      # walk now, then print the same counts
 mem-gods docs --json        # one JSON object for scripts
 mem-gods docs --watch       # re-ingest every 2s until Ctrl-C
+mem-gods docs --watch --once # run a single ingest/report cycle and exit
 ```
 
 Chunks are about 400 tokens. Recall narrows candidates with SQLite FTS5, reranks
@@ -178,7 +179,7 @@ No ANN index is used: measured exact live-only scans met the latency budget.
 
 | Component | Version |
 |---|---|
-| `mem-gods-hook` (Rust) | 1.0.0 |
+| `mem-gods-hook` (Rust) | 1.0.1 |
 | Rust toolchain (pinned) | 1.97.1 |
 
 ## Links
