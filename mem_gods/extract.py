@@ -117,6 +117,16 @@ def _as_sentence(statement: str, subject: str, predicate: str, obj: str) -> str:
     return statement
 
 
+def _normalize_fact_fields(subject: str, predicate: str, obj: str) -> tuple[str, str, str]:
+    """Normalize noisy extractor identifiers into stable stored forms."""
+    subject = " ".join(subject.strip().replace("_", " ").split()).lower()
+    predicate = "_".join(predicate.strip().lower().split())
+    obj = " ".join(obj.strip().split())
+    if not subject or not predicate or not obj:
+        raise ValueError("subject, predicate and object must not be empty")
+    return subject, predicate, obj
+
+
 def _validate(arguments: dict) -> ExtractedFact:
     statement = arguments["statement"]
     subject = arguments["subject"]
@@ -131,15 +141,7 @@ def _validate(arguments: dict) -> ExtractedFact:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{name} must be a non-empty string")
 
-    # The extractor's small model emits noisy identifiers (e.g. "Deploy_target"
-    # or "deploy target" for the same thing). Normalise them so the stored
-    # triple is stable and queryable: subject as lower-case words, predicate as
-    # snake_case, object trimmed of stray whitespace.
-    subject = " ".join(subject.strip().replace("_", " ").split()).lower()
-    predicate = "_".join(predicate.strip().lower().split())
-    obj = " ".join(obj.strip().split())
-    if not subject or not predicate or not obj:
-        raise ValueError("subject, predicate and object must not be empty")
+    subject, predicate, obj = _normalize_fact_fields(subject, predicate, obj)
 
     # The extractor's small model tends to put a bare value in `statement`.
     # Rebuild it as a sentence when it is not already one, so recall and the

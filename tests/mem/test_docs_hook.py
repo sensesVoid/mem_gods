@@ -1,4 +1,4 @@
-"""Task 4: SessionStart ingests documents without risking the session."""
+"""SessionStart ingests documents without risking the session."""
 
 import mem_gods.hook as hook_module
 from mem_gods.db import open_db

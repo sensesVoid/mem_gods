@@ -1,4 +1,4 @@
-"""Task 6: the two clocks move independently, and belief moves are reversible."""
+"""the two clocks move independently, and belief moves are reversible."""
 
 import pytest
 

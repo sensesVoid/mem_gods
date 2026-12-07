@@ -1,4 +1,4 @@
-"""Task 5: injected memory is untrusted data and never exceeds the hook cap."""
+"""injected memory is untrusted data and never exceeds the hook cap."""
 
 from mem_gods.recall import Hit
 from mem_gods.render import MAX_HOOK_CHARS, render_context

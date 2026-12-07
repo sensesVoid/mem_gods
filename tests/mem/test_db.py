@@ -1,4 +1,4 @@
-"""Task 1: schema creation, WAL bootstrap, and idempotent open."""
+"""schema creation, WAL bootstrap, and idempotent open."""
 
 import pytest
 

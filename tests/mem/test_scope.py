@@ -1,4 +1,4 @@
-"""Task 2: one scope per project, regardless of where the hook is invoked."""
+"""one scope per project, regardless of where the hook is invoked."""
 
 from mem_gods.scope import resolve_scope
 

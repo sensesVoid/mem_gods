@@ -305,6 +305,20 @@ def _prune_deleted(conn, scope: str, search_roots: list[Path], seen: set[str],
             report["deleted"] += 1
 
 
+def _ingest_root(conn, scope: str, root: Path, deadline: float, seen: set[str],
+                  now: int, report: dict) -> bool:
+    """Walk one root; return True if the time budget was hit."""
+    budget_hit = False
+    for path in _iter_files(root):
+        if time.monotonic() >= deadline:
+            budget_hit = True
+            break
+        key = str(path.resolve())
+        seen.add(key)
+        _ingest_file(conn, scope, key, path, now, report)
+    return budget_hit
+
+
 def _ingest_file(conn, scope: str, key: str, path: Path, now: int, report: dict) -> None:
     """Ingest one file, updating the report in place."""
     row = conn.execute(
@@ -400,14 +414,9 @@ def ingest(
         for root in search_roots:
             if budget_hit or not root.exists():
                 continue
-            for path in _iter_files(root):
-                if time.monotonic() >= deadline:
-                    budget_hit = True
-                    break
-
-                key = str(path.resolve())
-                seen.add(key)
-                _ingest_file(conn, scope, key, path, now, report)
+            budget_hit = _ingest_root(
+                conn, scope, root, deadline, seen, now, report
+            )
             if budget_hit:
                 break
 

@@ -1,4 +1,4 @@
-"""Task 9: vault is never indexed, and secrets never become memories."""
+"""vault is never indexed, and secrets never become memories."""
 
 from mem_gods.guard import is_indexable, looks_sensitive
 

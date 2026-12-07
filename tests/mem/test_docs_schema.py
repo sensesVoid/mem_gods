@@ -1,4 +1,4 @@
-"""Task 1: doc tables and the FTS5 index that keeps chunks searchable."""
+"""doc tables and the FTS5 index that keeps chunks searchable."""
 
 from mem_gods.db import open_db
 

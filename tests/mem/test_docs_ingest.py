@@ -1,4 +1,4 @@
-"""Task 2: ingest markdown/plain text into docs, chunks, vectors, and links."""
+"""ingest markdown/plain text into docs, chunks, vectors, and links."""
 
 from pathlib import Path
 

@@ -1,4 +1,4 @@
-"""Task 8: turn text becomes validated facts, or nothing at all."""
+"""turn text becomes validated facts, or nothing at all."""
 
 from mem_gods.extract import _render_prompt, build_tool_schema, extract
 from mem_gods.transcript import Turn

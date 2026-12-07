@@ -1,4 +1,4 @@
-"""Task 3: doc chunks join T1 recall after FTS narrowing and vector rerank."""
+"""doc chunks join T1 recall after FTS narrowing and vector rerank."""
 
 from mem_gods.db import open_db
 from mem_gods.recall import recall

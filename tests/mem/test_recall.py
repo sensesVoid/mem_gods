@@ -1,4 +1,4 @@
-"""Task 4: tiered recall that assembles a packet under a token budget."""
+"""tiered recall that assembles a packet under a token budget."""
 
 from mem_gods.db import open_db
 from mem_gods.recall import recall, record_delivery

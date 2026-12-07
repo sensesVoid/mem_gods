@@ -1,4 +1,4 @@
-"""Task 11: the hook delivers memory on every event without a tool call."""
+"""the hook delivers memory on every event without a tool call."""
 
 import io
 import json

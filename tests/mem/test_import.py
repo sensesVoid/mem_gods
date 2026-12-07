@@ -1,4 +1,4 @@
-"""Task 10: bring an existing cartridge into SQLite without duplicating it."""
+"""bring an existing cartridge into SQLite without duplicating it."""
 
 import json
 

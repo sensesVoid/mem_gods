@@ -2,6 +2,16 @@
 
 All notable changes to `mem_gods` are documented here.
 
+## [1.0.2] - 2026-12-07
+
+### Changed
+- Refactored ingest into focused helpers; unified CLI report formatting.
+- Rust read path shares a single word-character helper.
+- Non-ASCII FTS token handling in Python and Rust.
+
+### Fixed
+- Test docstrings cleaned of planning references.
+
 ## [1.0.1] - 2026-12-07
 
 ### Added

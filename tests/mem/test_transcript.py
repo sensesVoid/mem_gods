@@ -1,4 +1,4 @@
-"""Task 7: read a transcript incrementally, never losing or repeating a turn."""
+"""read a transcript incrementally, never losing or repeating a turn."""
 
 from mem_gods.transcript import read_since
 
