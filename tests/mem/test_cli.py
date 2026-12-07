@@ -80,6 +80,41 @@ def test_docs_status_and_manual_ingest(tmp_path, capsys, monkeypatch):
     conn.close()
 
 
+def test_docs_json_output(tmp_path, capsys, monkeypatch):
+    import json
+
+    from mem_gods.cli import main
+
+    scope = tmp_path / "scope"
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / "deploy.md").write_text("The deploy target is staging.", encoding="utf-8")
+    monkeypatch.setenv("MEM_GODS_NOTES_DIR", str(notes))
+
+    assert main(["docs", "--ingest", "--json", "--scope", str(scope)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["docs"] == 1
+    assert payload["chunks"] == 1
+    assert payload["ingest"]["docs"] == 1
+
+
+def test_docs_watch_runs_a_cycle(tmp_path, capsys, monkeypatch):
+    import json
+
+    from mem_gods.cli import docs_watch
+
+    scope = tmp_path / "scope"
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / "deploy.md").write_text("The deploy target is staging.", encoding="utf-8")
+    monkeypatch.setenv("MEM_GODS_NOTES_DIR", str(notes))
+
+    assert docs_watch(scope, interval=0, iterations=1, as_json=True) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["docs"] == 1
+    assert payload["ingest"]["docs"] == 1
+
+
 def test_skill_lists_ids_and_prints_a_body(tmp_path, capsys):
     from mem_gods.cli import main
 

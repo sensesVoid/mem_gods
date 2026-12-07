@@ -69,9 +69,8 @@ def build_tool_schema() -> dict:
         "parameters": {
             "type": "object",
             "properties": {
-                # Kept at the top level for callers that still submit a single
-                # fact; the preferred, multi-fact shape is the `facts` array.
-                **FACT_PROPERTIES,
+                # Needle follows the array shape; duplicating the fields at the
+                # top level made it fill those and return an empty `facts`.
                 "facts": {
                     "type": "array",
                     "items": fact_schema,

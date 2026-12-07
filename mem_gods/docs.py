@@ -38,9 +38,8 @@ IGNORE_DIRS = {
 
 _WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 _MDLINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
-_REF_DEF = re.compile(
-    r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))", re.MULTILINE
-)
+_REF_DEF = re.compile(r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(.*)$", re.MULTILINE)
+_REF_TARGET = re.compile(r"^(?:<([^>\n]+)>|(\S+))")
 _REF_DEF_LINE = re.compile(r"^[ \t]{0,3}\[[^\]]+\]:[^\n]*$", re.MULTILINE)
 _REF_FULL = re.compile(r"(?<!!)\[([^\]]*)\]\[([^\]]*)\]")
 _REF_SHORTCUT = re.compile(r"(?<!!)(?<!\[)\[([^\]\[]+)\](?![\[(])")
@@ -101,6 +100,27 @@ def _label(text: str) -> str:
     return " ".join(text.split()).lower()
 
 
+def _first_target(rest: str) -> str:
+    rest = rest.strip()
+    if not rest:
+        return ""
+    match = _REF_TARGET.match(rest)
+    return (match.group(1) or match.group(2) or "") if match else ""
+
+
+def _reference_definitions(text: str) -> dict[str, str]:
+    refs: dict[str, str] = {}
+    for match in _REF_DEF.finditer(text):
+        target = _first_target(match.group(2))
+        if not target and text.startswith("\n", match.end()):
+            line = text[match.end() + 1 :].split("\n", 1)[0].strip()
+            if line and not re.match(r"^\[[^\]]+\]:", line):
+                target = _first_target(line)
+        if target:
+            refs.setdefault(_label(match.group(1)), target)
+    return refs
+
+
 def extract_links(text: str) -> list[str]:
     """Return unique local link targets from wikilinks and markdown links."""
     # Wikilinks may name a title with no extension; markdown links must point
@@ -110,11 +130,7 @@ def extract_links(text: str) -> list[str]:
 
     # Reference definitions are document-scoped, so resolve usages only after
     # collecting the label -> target map.
-    refs: dict[str, str] = {}
-    for match in _REF_DEF.finditer(text):
-        target = (match.group(2) or match.group(3) or "").strip()
-        if target:
-            refs.setdefault(_label(match.group(1)), target)
+    refs = _reference_definitions(text)
     for match in _REF_FULL.finditer(text):
         target = refs.get(_label(match.group(2) or match.group(1)))
         if target:

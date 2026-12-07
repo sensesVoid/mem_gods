@@ -29,6 +29,11 @@ def test_extract_links_finds_reference_style_links():
     assert extract_links(text) == ["notes/ops.md"]
 
 
+def test_extract_links_finds_multiline_reference_definitions():
+    text = "See [ops].\n\n[ops]:\n  <notes/ops.md>\n"
+    assert extract_links(text) == ["notes/ops.md"]
+
+
 def test_ingest_resolves_reference_style_links(tmp_path):
     notes = tmp_path / "notes"
     notes.mkdir()

@@ -9,6 +9,7 @@ Vectors are derived from the statements, so it is safe to rerun.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
@@ -63,6 +64,43 @@ def docs_status(scope_dir: Path, do_ingest: bool = False) -> dict:
         }
     finally:
         conn.close()
+
+
+def _print_docs_report(report: dict, as_json: bool = False) -> None:
+    if as_json:
+        print(json.dumps(report, sort_keys=True), flush=True)
+        return
+    if report["ingest"] is not None:
+        run = report["ingest"]
+        print(f"ingested  : {run['docs']} documents")
+        print(f"new chunks: {run['chunks']}")
+        print(f"skipped   : {run['skipped']} files")
+        print(f"deleted   : {run['deleted']} documents")
+    print(f"scope     : {report['scope']}")
+    print(f"docs      : {report['docs']}")
+    print(f"chunks    : {report['chunks']}")
+    print(f"links     : {report['links']}")
+    print(f"missing   : {report['missing_vectors']} doc chunks without vectors")
+
+
+def docs_watch(
+    scope_dir: Path,
+    interval: float = 2.0,
+    iterations: int | None = None,
+    as_json: bool = False,
+) -> int:
+    """Ingest and report on a loop; Ctrl-C exits cleanly."""
+    try:
+        while iterations is None or iterations > 0:
+            _print_docs_report(docs_status(scope_dir, do_ingest=True), as_json)
+            if iterations is not None:
+                iterations -= 1
+                if iterations <= 0:
+                    break
+            time.sleep(max(0.0, interval))
+    except KeyboardInterrupt:
+        return 0
+    return 0
 
 
 def _skill(scope: Path, skill_id: int | None) -> int:
@@ -132,6 +170,20 @@ def main(argv: list[str] | None = None) -> int:
         "--ingest", action="store_true", help="walk the scope and notes dir now"
     )
     p_docs.add_argument(
+        "--watch",
+        action="store_true",
+        help="ingest and report repeatedly until Ctrl-C",
+    )
+    p_docs.add_argument(
+        "--interval",
+        type=float,
+        default=2.0,
+        help="seconds between watch cycles (default: 2)",
+    )
+    p_docs.add_argument(
+        "--json", action="store_true", help="emit one JSON object per report"
+    )
+    p_docs.add_argument(
         "--scope",
         type=Path,
         default=None,
@@ -195,18 +247,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "docs":
         scope = args.scope.expanduser() if args.scope else resolve_scope(Path.cwd())
-        report = docs_status(scope, do_ingest=args.ingest)
-        if report["ingest"] is not None:
-            run = report["ingest"]
-            print(f"ingested  : {run['docs']} documents")
-            print(f"new chunks: {run['chunks']}")
-            print(f"skipped   : {run['skipped']} files")
-            print(f"deleted   : {run['deleted']} documents")
-        print(f"scope     : {report['scope']}")
-        print(f"docs      : {report['docs']}")
-        print(f"chunks    : {report['chunks']}")
-        print(f"links     : {report['links']}")
-        print(f"missing   : {report['missing_vectors']} doc chunks without vectors")
+        if args.watch:
+            return docs_watch(scope, args.interval, as_json=args.json)
+        _print_docs_report(docs_status(scope, do_ingest=args.ingest), args.json)
     return 0
 
 

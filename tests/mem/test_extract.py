@@ -18,8 +18,8 @@ def test_malformed_arguments_are_dropped(stub_model_bad_args):
     assert extract([Turn("user", "x", 0)], stub_model_bad_args) == []
 
 
-def test_schema_declares_every_field():
-    props = build_tool_schema()["parameters"]["properties"]
+def test_schema_declares_every_fact_field():
+    props = build_tool_schema()["parameters"]["properties"]["facts"]["items"]["properties"]
     assert set(props) >= {"statement", "subject", "predicate", "object",
                           "confidence", "contradicts"}
 
