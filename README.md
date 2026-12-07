@@ -10,7 +10,7 @@
 [![CI](https://github.com/sensesVoid/mem_gods/actions/workflows/ci.yml/badge.svg)](https://github.com/sensesVoid/mem_gods/actions/workflows/ci.yml)
 [![Release](https://github.com/sensesVoid/mem_gods/actions/workflows/release.yml/badge.svg)](https://github.com/sensesVoid/mem_gods/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](https://github.com/sensesVoid/mem_gods/releases)
+[![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](https://github.com/sensesVoid/mem_gods/releases)
 [![PyPI](https://img.shields.io/pypi/v/mem_gods.svg)](https://pypi.org/project/mem_gods/)
 
 ---
@@ -43,7 +43,7 @@ No tool call required. No vector DB to run. No API keys.
 | Stop-path extractor (Needle / Cactus 4) | Built in |
 | Large-scope read path | Shipped — O(live) row-vector scan, no ANN |
 
-**Current version:** `0.1.0`
+**Current version:** `1.0.0`
 
 ## Benchmarks
 
@@ -178,7 +178,7 @@ No ANN index is used: measured exact live-only scans met the latency budget.
 
 | Component | Version |
 |---|---|
-| `mem-gods-hook` (Rust) | 0.1.0 |
+| `mem-gods-hook` (Rust) | 1.0.0 |
 | Rust toolchain (pinned) | 1.97.1 |
 
 ## Links

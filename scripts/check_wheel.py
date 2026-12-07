@@ -2,7 +2,7 @@
 
 Run after ``maturin build``, once per built wheel:
 
-    python scripts/check_wheel.py target/wheels/*.whl --tag v0.1.0 \
+    python scripts/check_wheel.py target/wheels/*.whl --tag v1.0.0 \
         --target x86_64-unknown-linux-gnu
 
 Nothing here touches the network. Each wheel is checked for the tagged
@@ -122,7 +122,7 @@ def _install_and_import(path: Path, version: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("wheels", nargs="+", type=Path)
-    parser.add_argument("--tag", help="release tag the wheels must match, e.g. v0.1.0")
+    parser.add_argument("--tag", help="release tag the wheels must match, e.g. v1.0.0")
     parser.add_argument("--target", help="Rust target triple the wheels were built for")
     args = parser.parse_args()
 

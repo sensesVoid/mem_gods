@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "mem_gods"
-version = "0.1.0"
+version = "1.0.0"
 description = "Push-based memory for LLM agents: SQLite is the truth, a 128-byte hypervector index is the rerank, no tool call required."
 readme = "README.md"
 requires-python = ">=3.10"
