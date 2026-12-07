@@ -127,6 +127,19 @@ mem-gods skill        # list ids and names
 mem-gods skill 12     # print that skill's full body
 ```
 
+### Documents
+
+Markdown and plain-text files are ingested automatically at `SessionStart`, so
+project notes and design docs arrive without a tool call. The hook walks the
+scope root and `MEM_GODS_NOTES_DIR` (if set), skips build/cache directories, and
+stops after one second; the next session continues from another file.
+
+Chunks are about 400 tokens. Recall narrows candidates with SQLite FTS5, reranks
+them with the same 128-byte hypervector as facts, and follows `[[wikilinks]]` and
+markdown links for up to two hops. Document chunks always rank below beliefs and
+skills. The link graph is stored in SQLite (`doc_link`); visualisation belongs in
+a separate tool, not in the memory path.
+
 ## Architecture
 
 Single build: a Rust binary (`mem-gods-hook`) that opens the SQLite store
@@ -139,8 +152,8 @@ No ANN index is used: measured exact live-only scans met the latency budget.
 ```
 ┌─────────────────────────────────────────────────────┐
 │  mem-gods-hook (Rust, SIMD)                         │
-│  └─ SQLite = truth  (facts, skills, state, episodes) │
-│  └─ fact.vec = 128-byte HDC row vectors (rerank)    │
+│  └─ SQLite = truth  (facts, skills, docs, state)    │
+│  └─ fact.vec/doc_chunk.vec = 128-byte HDC (rerank)  │
 │  └─ opens DB read-only, writes no delivery rows     │
 └─────────────────────────────────────────────────────┘
 ```
