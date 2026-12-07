@@ -154,7 +154,7 @@ def _doc_id(conn, scope: str, path: str) -> int | None:
 
 
 def _upsert_doc(
-    conn, scope: str, path: Path, title: str, stat, digest: str, now: int
+    conn, scope: str, path: str, title: str, stat, digest: str, now: int
 ) -> int:
     conn.execute(
         "INSERT INTO doc"
@@ -164,9 +164,9 @@ def _upsert_doc(
         "  title=excluded.title, mtime_ns=excluded.mtime_ns,"
         "  size_bytes=excluded.size_bytes, content_hash=excluded.content_hash,"
         "  updated_at=excluded.updated_at",
-        (scope, str(path), title, stat.st_mtime_ns, stat.st_size, digest, now),
+        (scope, path, title, stat.st_mtime_ns, stat.st_size, digest, now),
     )
-    doc_id = _doc_id(conn, scope, str(path))
+    doc_id = _doc_id(conn, scope, path)
     assert doc_id is not None
     return doc_id
 
@@ -242,20 +242,23 @@ def ingest(
 
                 key = str(path.resolve())
                 seen.add(key)
-                try:
-                    stat = path.stat()
-                except OSError:
-                    report["skipped"] += 1
-                    continue
-                if stat.st_size > MAX_FILE_BYTES:
-                    report["skipped"] += 1
-                    continue
-
                 row = conn.execute(
                     "SELECT id, mtime_ns, size_bytes, content_hash FROM doc"
                     " WHERE scope=? AND path=?",
                     (scope, key),
                 ).fetchone()
+                try:
+                    stat = path.stat()
+                except OSError:
+                    if row is not None:
+                        conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
+                    report["skipped"] += 1
+                    continue
+                if stat.st_size > MAX_FILE_BYTES:
+                    if row is not None:
+                        conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
+                    report["skipped"] += 1
+                    continue
                 if (
                     row is not None
                     and row["mtime_ns"] == stat.st_mtime_ns
@@ -267,6 +270,8 @@ def ingest(
                     raw = path.read_bytes()
                     text = raw.decode("utf-8-sig")
                 except (OSError, UnicodeDecodeError):
+                    if row is not None:
+                        conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
                     report["skipped"] += 1
                     continue
 
@@ -286,7 +291,7 @@ def ingest(
                     continue
 
                 title = _title(text, path)
-                doc_id = _upsert_doc(conn, scope, path, title, stat, digest, now)
+                doc_id = _upsert_doc(conn, scope, key, title, stat, digest, now)
                 chunks = chunk_text(text)
                 conn.execute("DELETE FROM doc_chunk WHERE doc_id=?", (doc_id,))
                 conn.execute("DELETE FROM doc_link WHERE src_doc_id=?", (doc_id,))

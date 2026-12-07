@@ -1,5 +1,7 @@
 """Task 2: ingest markdown/plain text into docs, chunks, vectors, and links."""
 
+from pathlib import Path
+
 from mem_gods.db import open_db
 from mem_gods.docs import chunk_text, extract_links, ingest
 from mem_gods.recall import estimate_tokens
@@ -50,6 +52,16 @@ def test_ingest_is_idempotent_and_updates_changed_files(tmp_path):
     conn.close()
 
 
+def test_ingest_normalizes_relative_roots(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("notes").mkdir()
+    Path("notes/a.md").write_text("deploy", encoding="utf-8")
+    conn = open_db(Path("scope"))
+    assert ingest(conn, "s", 1, roots=[Path("notes")])["docs"] == 1
+    assert ingest(conn, "s", 2, roots=[Path("notes")])["docs"] == 0
+    conn.close()
+
+
 def test_ingest_removes_deleted_files_and_broken_links(tmp_path):
     notes = tmp_path / "notes"
     notes.mkdir()
@@ -62,6 +74,19 @@ def test_ingest_removes_deleted_files_and_broken_links(tmp_path):
     assert report["deleted"] == 1
     assert conn.execute("SELECT count(*) FROM doc").fetchone()[0] == 1
     assert conn.execute("SELECT count(*) FROM doc_link").fetchone()[0] == 0
+    conn.close()
+
+
+def test_ingest_removes_a_doc_that_becomes_unreadable(tmp_path):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    path = notes / "a.md"
+    path.write_text("deploy", encoding="utf-8")
+    conn = open_db(tmp_path / "scope")
+    assert ingest(conn, "s", 1, roots=[notes])["docs"] == 1
+    path.write_bytes(b"\xff\xfe\xfa")
+    assert ingest(conn, "s", 2, roots=[notes])["skipped"] == 1
+    assert conn.execute("SELECT count(*) FROM doc").fetchone()[0] == 0
     conn.close()
 
 

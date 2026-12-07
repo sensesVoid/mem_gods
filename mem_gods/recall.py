@@ -22,7 +22,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Literal
 
-from mem_gods.vectors import DIMS, encode_text, scan_pairs
+from mem_gods.vectors import DIMS, VECTOR_BYTES, encode_text, scan_pairs
 
 TIER_BUDGETS = {"T0": 200, "T1": 800}
 RERANK_LIMIT = 256
@@ -143,7 +143,11 @@ def _chunks(conn, ids: list[int]):
 
 
 def _rank_chunks(rows, query: str, base: float, spread: float, why: str) -> list[Hit]:
-    items = [(r["id"], bytes(r["vec"])) for r in rows if r["vec"] is not None]
+    items = [
+        (r["id"], bytes(r["vec"]))
+        for r in rows
+        if r["vec"] is not None and len(r["vec"]) == VECTOR_BYTES
+    ]
     if not items:
         return []
     distances = dict(scan_pairs(encode_text(query), items, limit=DOC_RERANK_LIMIT))

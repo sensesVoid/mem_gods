@@ -47,7 +47,7 @@ def _rebuild_doc_fts(conn: sqlite3.Connection) -> None:
     """Repair an empty FTS index over a non-empty doc_chunk table."""
     chunks = conn.execute("SELECT COUNT(*) FROM doc_chunk").fetchone()[0]
     indexed = conn.execute("SELECT COUNT(*) FROM doc_chunk_fts").fetchone()[0]
-    if chunks and not indexed:
+    if chunks != indexed:
         conn.execute("INSERT INTO doc_chunk_fts(doc_chunk_fts) VALUES('rebuild')")
 
 
