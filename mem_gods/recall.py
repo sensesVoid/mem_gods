@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
+import sqlite3
 from dataclasses import dataclass
 from typing import Literal
 
@@ -25,6 +26,9 @@ from mem_gods.vectors import DIMS, encode_text, scan_pairs
 
 TIER_BUDGETS = {"T0": 200, "T1": 800}
 RERANK_LIMIT = 256
+DOC_RERANK_LIMIT = 64
+DOC_LINK_DEPTH = 2
+DOC_LINK_DOCS = 8
 # A trigger-matched skill is a guess about the task; an explicit reference is
 # the task saying what it wants, so it gets more room and outranks the rest.
 SKILL_BODY_TOKENS = 200
@@ -55,6 +59,7 @@ def estimate_tokens(text: str) -> int:
 
 _SKILL_REF = re.compile(r"\bskills?\s*#?\s*(\d+)\b", re.IGNORECASE)
 _WORD = re.compile(r"[a-z0-9]+")
+_FTS_TOKEN = re.compile(r"[a-z0-9]{2,}")
 
 
 def _skill_refs(query: str) -> list[int]:
@@ -121,6 +126,99 @@ def _t0(conn, scope: str, budget_tokens: int) -> list[Hit]:
     return _fill(hits, budget_tokens)
 
 
+def _fts_query(text: str) -> str:
+    """Turn free text into a safe FTS5 OR query; never pass raw syntax."""
+    tokens = _FTS_TOKEN.findall(text.lower())
+    return " OR ".join(f'"{token}"' for token in tokens)
+
+
+def _chunks(conn, ids: list[int]):
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    return conn.execute(
+        f"SELECT id, doc_id, text, vec FROM doc_chunk WHERE id IN ({marks})",
+        tuple(ids),
+    ).fetchall()
+
+
+def _rank_chunks(rows, query: str, base: float, spread: float, why: str) -> list[Hit]:
+    items = [(r["id"], bytes(r["vec"])) for r in rows if r["vec"] is not None]
+    if not items:
+        return []
+    distances = dict(scan_pairs(encode_text(query), items, limit=DOC_RERANK_LIMIT))
+    hits = []
+    for row in rows:
+        distance = distances.get(row["id"])
+        if distance is None:
+            continue
+        text = row["text"]
+        hits.append(Hit(
+            "doc",
+            row["id"],
+            text,
+            base + spread * (1.0 - distance / DIMS),
+            f"{why}={distance}",
+            estimate_tokens(text),
+        ))
+    return hits
+
+
+def _linked_docs(conn, doc_ids: list[int]) -> list[int]:
+    if not doc_ids:
+        return []
+    marks = ",".join("?" * len(doc_ids))
+    rows = conn.execute(
+        "SELECT dst_doc_id AS id FROM doc_link WHERE src_doc_id IN (" + marks + ")"
+        " UNION SELECT src_doc_id AS id FROM doc_link WHERE dst_doc_id IN (" + marks + ")",
+        tuple(doc_ids) * 2,
+    ).fetchall()
+    return sorted({int(r["id"]) for r in rows})
+
+
+def _doc_hits(conn, query: str) -> list[Hit]:
+    """FTS narrows chunks, vectors rerank them, then links add neighbours."""
+    fts = _fts_query(query)
+    if not fts:
+        return []
+    try:
+        rows = conn.execute(
+            "SELECT rowid FROM doc_chunk_fts WHERE doc_chunk_fts MATCH ? LIMIT ?",
+            (fts, DOC_RERANK_LIMIT),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []  # a scope the Python writer has not opened yet
+
+    seed_rows = _chunks(conn, [int(r[0]) for r in rows])
+    hits = _rank_chunks(seed_rows, query, -0.5, 0.1, "T1:doc")
+    seen_chunks = {h.id for h in hits}
+    seen_docs = {int(r["doc_id"]) for r in seed_rows}
+    frontier = sorted(seen_docs)
+
+    for depth in range(DOC_LINK_DEPTH):
+        neighbours = [d for d in _linked_docs(conn, frontier) if d not in seen_docs]
+        neighbours = neighbours[:DOC_LINK_DOCS]
+        if not neighbours:
+            break
+        marks = ",".join("?" * len(neighbours))
+        linked_rows = conn.execute(
+            f"SELECT id, doc_id, text, vec FROM doc_chunk"
+            f" WHERE doc_id IN ({marks}) ORDER BY doc_id, ordinal LIMIT ?",
+            (*neighbours, DOC_RERANK_LIMIT),
+        ).fetchall()
+        linked = _rank_chunks(
+            linked_rows, query, -0.6 - 0.02 * depth, 0.05, "T1:doc-link"
+        )
+        for hit in linked:
+            if hit.id not in seen_chunks:
+                hits.append(hit)
+                seen_chunks.add(hit.id)
+        seen_docs.update(neighbours)
+        frontier = neighbours
+
+    return hits
+
+
 def _t1(conn, query: str, budget_tokens: int) -> list[Hit]:
     hits: list[Hit] = []
 
@@ -150,6 +248,9 @@ def _t1(conn, query: str, budget_tokens: int) -> list[Hit]:
             f"T1:ham={distance} valid_from={_iso(row['valid_from'])}",
             estimate_tokens(statement),
         ))
+
+    # Documents are supporting context, so they rank below every belief.
+    hits.extend(_doc_hits(conn, query))
 
     # 1. Explicit references win: the task named this skill, so send its body.
     requested = list(dict.fromkeys(_skill_refs(query)))[:SKILL_ID_LIMIT]
