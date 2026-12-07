@@ -132,12 +132,18 @@ mem-gods skill 12     # print that skill's full body
 Markdown and plain-text files are ingested automatically at `SessionStart`, so
 project notes and design docs arrive without a tool call. The hook walks the
 scope root and `MEM_GODS_NOTES_DIR` (if set), skips build/cache directories, and
-stops after one second; the next session continues from another file.
+stops after one second; the next session continues from another file. To run a
+full pass by hand, or just inspect the index:
+
+```bash
+mem-gods docs           # counts for docs, chunks, links, missing vectors
+mem-gods docs --ingest  # walk now, then print the same counts
+```
 
 Chunks are about 400 tokens. Recall narrows candidates with SQLite FTS5, reranks
-them with the same 128-byte hypervector as facts, and follows `[[wikilinks]]` and
-markdown links for up to two hops. Document chunks always rank below beliefs and
-skills. The link graph is stored in SQLite (`doc_link`); visualisation belongs in
+them with the same 128-byte hypervector as facts, and follows `[[wikilinks]]`,
+inline markdown links, and reference-style markdown links for up to two hops.
+Document chunks always rank below beliefs and skills. The link graph is stored in SQLite (`doc_link`); visualisation belongs in
 a separate tool, not in the memory path.
 
 ## Architecture

@@ -54,6 +54,32 @@ def test_compact_is_idempotent(tmp_path):
     assert compact(scope)["backfilled"] == 0
 
 
+def test_docs_status_and_manual_ingest(tmp_path, capsys, monkeypatch):
+    from mem_gods.cli import main
+
+    scope = tmp_path / "scope"
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / "deploy.md").write_text("The deploy target is staging.\nSee [[rollback]].", encoding="utf-8")
+    (notes / "rollback.md").write_text("Run make rollback.", encoding="utf-8")
+    monkeypatch.setenv("MEM_GODS_NOTES_DIR", str(notes))
+
+    assert main(["docs", "--scope", str(scope)]) == 0
+    empty = capsys.readouterr().out
+    assert "docs      : 0" in empty
+
+    assert main(["docs", "--ingest", "--scope", str(scope)]) == 0
+    out = capsys.readouterr().out
+    assert "ingested  : 2 documents" in out
+    assert "docs      : 2" in out
+    assert "links     : 1" in out
+
+    conn = open_db(scope)
+    assert conn.execute("SELECT count(*) FROM doc").fetchone()[0] == 2
+    assert conn.execute("SELECT count(*) FROM doc_link").fetchone()[0] == 1
+    conn.close()
+
+
 def test_skill_lists_ids_and_prints_a_body(tmp_path, capsys):
     from mem_gods.cli import main
 

@@ -20,6 +20,27 @@ def test_extract_links_finds_wikilinks_and_markdown():
     assert extract_links(text) == ["Deploy Target", "notes/ops.md"]
 
 
+def test_extract_links_finds_reference_style_links():
+    text = (
+        "See [notes][ops], [ops], and [ops][].\n\n"
+        '[ops]: <notes/ops.md> "Ops"\n'
+        "[unused]: notes/unused.md\n"
+    )
+    assert extract_links(text) == ["notes/ops.md"]
+
+
+def test_ingest_resolves_reference_style_links(tmp_path):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / "deploy.md").write_text(
+        "See [ops][runbook].\n\n[runbook]: rollback.md\n", encoding="utf-8"
+    )
+    (notes / "rollback.md").write_text("Run make rollback.", encoding="utf-8")
+    conn = open_db(tmp_path / "scope")
+    assert ingest(conn, "s", 1, roots=[notes])["links"] == 1
+    conn.close()
+
+
 def test_ingest_stores_docs_chunks_and_links(tmp_path):
     scope = tmp_path / "scope"
     notes = tmp_path / "notes"

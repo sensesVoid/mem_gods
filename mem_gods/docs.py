@@ -38,6 +38,12 @@ IGNORE_DIRS = {
 
 _WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 _MDLINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+_REF_DEF = re.compile(
+    r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))", re.MULTILINE
+)
+_REF_DEF_LINE = re.compile(r"^[ \t]{0,3}\[[^\]]+\]:[^\n]*$", re.MULTILINE)
+_REF_FULL = re.compile(r"(?<!!)\[([^\]]*)\]\[([^\]]*)\]")
+_REF_SHORTCUT = re.compile(r"(?<!!)(?<!\[)\[([^\]\[]+)\](?![\[(])")
 _HEADING = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
 
 
@@ -91,14 +97,37 @@ def chunk_text(text: str, max_tokens: int = CHUNK_TOKENS) -> list[str]:
     return chunks
 
 
+def _label(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
 def extract_links(text: str) -> list[str]:
     """Return unique local link targets from wikilinks and markdown links."""
     # Wikilinks may name a title with no extension; markdown links must point
     # at a text file, otherwise every asset reference would become an edge.
     found = [(m.group(1).strip(), False) for m in _WIKILINK.finditer(text)]
     found += [(m.group(1).strip(), True) for m in _MDLINK.finditer(text)]
+
+    # Reference definitions are document-scoped, so resolve usages only after
+    # collecting the label -> target map.
+    refs: dict[str, str] = {}
+    for match in _REF_DEF.finditer(text):
+        target = (match.group(2) or match.group(3) or "").strip()
+        if target:
+            refs.setdefault(_label(match.group(1)), target)
+    for match in _REF_FULL.finditer(text):
+        target = refs.get(_label(match.group(2) or match.group(1)))
+        if target:
+            found.append((target, True))
+    without_defs = _REF_DEF_LINE.sub("", text)
+    for match in _REF_SHORTCUT.finditer(without_defs):
+        target = refs.get(_label(match.group(1)))
+        if target:
+            found.append((target, True))
+
     out: list[str] = []
     for target, needs_suffix in found:
+        target = target.strip("<>")
         target = target.split("#", 1)[0].strip()
         if not target or target.startswith(("http://", "https://", "mailto:")):
             continue
@@ -215,7 +244,8 @@ def _rebuild_links(conn, scope: str, maps) -> int:
     rows = conn.execute(
         "SELECT c.doc_id, d.path, c.text FROM doc_chunk c"
         " JOIN doc d ON d.id = c.doc_id"
-        " WHERE d.scope=? AND (c.text LIKE '%[[%' OR c.text LIKE '%](%')"
+        " WHERE d.scope=? AND (c.text LIKE '%[[%' OR c.text LIKE '%](%'"
+        " OR c.text LIKE '%][%' OR c.text LIKE '%]:%')"
         " ORDER BY c.doc_id, c.ordinal",
         (scope,),
     ).fetchall()

@@ -3,15 +3,18 @@
 ``mem-gods compact`` brings an older scope up to the current storage shape:
 it backfills ``fact.vec`` for rows written before vectors lived on the row.
 Vectors are derived from the statements, so it is safe to rerun.
+``mem-gods docs`` reports the document index and can run ingestion by hand.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from mem_gods.db import open_db
+from mem_gods.docs import ingest
 from mem_gods.maintenance import backfill_row_vectors
 from mem_gods.scope import resolve_scope
 
@@ -30,6 +33,33 @@ def compact(scope_dir: Path) -> dict:
             "scope": str(scope_dir),
             "backfilled": backfilled,
             "vectors": vec_count,
+        }
+    finally:
+        conn.close()
+
+
+def docs_status(scope_dir: Path, do_ingest: bool = False) -> dict:
+    """Show the document index, optionally ingesting first."""
+    scope_dir = Path(scope_dir)
+    conn = open_db(scope_dir)
+    try:
+        report = None
+        if do_ingest:
+            report = ingest(
+                conn,
+                str(scope_dir),
+                int(time.time() * 1000),
+                budget_s=float("inf"),
+            )
+        return {
+            "scope": str(scope_dir),
+            "ingest": report,
+            "docs": conn.execute("SELECT COUNT(*) FROM doc").fetchone()[0],
+            "chunks": conn.execute("SELECT COUNT(*) FROM doc_chunk").fetchone()[0],
+            "links": conn.execute("SELECT COUNT(*) FROM doc_link").fetchone()[0],
+            "missing_vectors": conn.execute(
+                "SELECT COUNT(*) FROM doc_chunk WHERE vec IS NULL"
+            ).fetchone()[0],
         }
     finally:
         conn.close()
@@ -95,6 +125,19 @@ def main(argv: list[str] | None = None) -> int:
         help="scope directory (default: resolved from the current directory)",
     )
 
+    p_docs = sub.add_parser(
+        "docs", help="show document index status, or ingest now"
+    )
+    p_docs.add_argument(
+        "--ingest", action="store_true", help="walk the scope and notes dir now"
+    )
+    p_docs.add_argument(
+        "--scope",
+        type=Path,
+        default=None,
+        help="scope directory (default: resolved from the current directory)",
+    )
+
     p_skill = sub.add_parser(
         "skill", help="list skill ids, or print one skill's body by id"
     )
@@ -148,6 +191,22 @@ def main(argv: list[str] | None = None) -> int:
         print(f"scope     : {report['scope']}")
         print(f"backfilled: {report['backfilled']} facts (vec was missing)")
         print(f"vectors   : {report['vectors']} rows carry a vec")
+        return 0
+
+    if args.command == "docs":
+        scope = args.scope.expanduser() if args.scope else resolve_scope(Path.cwd())
+        report = docs_status(scope, do_ingest=args.ingest)
+        if report["ingest"] is not None:
+            run = report["ingest"]
+            print(f"ingested  : {run['docs']} documents")
+            print(f"new chunks: {run['chunks']}")
+            print(f"skipped   : {run['skipped']} files")
+            print(f"deleted   : {run['deleted']} documents")
+        print(f"scope     : {report['scope']}")
+        print(f"docs      : {report['docs']}")
+        print(f"chunks    : {report['chunks']}")
+        print(f"links     : {report['links']}")
+        print(f"missing   : {report['missing_vectors']} doc chunks without vectors")
     return 0
 
 
