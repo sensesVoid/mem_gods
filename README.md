@@ -36,7 +36,7 @@ No tool call required. No vector DB to run. No API keys.
 | Rust hook (`mem-gods-hook`) | Stable — single build, SIMD |
 | Cross-platform release binaries | Shipping (Linux, macOS, Windows) |
 | Stop-path extractor (Needle / Cactus 4) | Built in |
-| Hybrid 1M scale path | Planned (local only) |
+| Large-scope read path | Shipped — O(live) row-vector scan, no ANN |
 
 **Current version:** `0.1.0`
 
@@ -115,15 +115,20 @@ mem-gods skill 12     # print that skill's full body
 ## Architecture
 
 Single build: a Rust binary (`mem-gods-hook`) that opens the SQLite store
-read-only and writes no `delivery` rows. The hypervector sidecar
-(`vectors.bin`, 128 bytes per fact) is a derived cache that can be rebuilt
-from the facts at any time.
+read-only and writes no `delivery` rows. Each fact's 128-byte hypervector lives
+in `fact.vec`, and a partial index on `tx_to IS NULL` lets a turn rank only the
+current beliefs — the read is O(live), not O(total), and stays flat as history
+grows. The hypervector sidecar (`vectors.bin`, 128 bytes per fact) remains a
+derived cache that can be rebuilt from the facts at any time; scopes written by
+older versions still fall back to it and heal themselves in the background.
+No ANN index is used: measured exact live-only scans met the latency budget.
 
 ```
 ┌─────────────────────────────────────────────────────┐
 │  mem-gods-hook (Rust, SIMD)                         │
 │  └─ SQLite = truth  (facts, skills, state, episodes) │
-│  └─ vectors.bin = 128-byte HDC sidecar (rerank)     │
+│  └─ fact.vec = 128-byte HDC row vectors (rerank)    │
+│  └─ vectors.bin = derived sidecar (fallback/rebuild)│
 │  └─ opens DB read-only, writes no delivery rows     │
 └─────────────────────────────────────────────────────┘
 ```
