@@ -1,11 +1,14 @@
 use crate::bsc::{BscEncoder, DIMS, NGRAM, SEED, VECTOR_BYTES};
 use crate::scan::scan_blobs;
-use rusqlite::Connection;
-use std::collections::HashMap;
+use rusqlite::{params_from_iter, Connection};
+use std::collections::{HashMap, HashSet};
 
 pub const TIER_BUDGETS_T0: usize = 200;
 pub const TIER_BUDGETS_T1: usize = 800;
 pub const RERANK_LIMIT: usize = 256;
+pub const DOC_RERANK_LIMIT: usize = 64;
+pub const DOC_LINK_DEPTH: usize = 2;
+pub const DOC_LINK_DOCS: usize = 8;
 // Must stay in step with mem_gods/recall.py: the two read paths are supposed to
 // deliver the same packet.
 pub const SKILL_BODY_TOKENS: usize = 200;
@@ -167,6 +170,163 @@ pub fn t0(conn: &Connection, scope: &str, budget: usize) -> rusqlite::Result<Vec
     Ok(fill(hits, budget))
 }
 
+fn fts_query(text: &str) -> String {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|token| token.len() >= 2)
+        .map(|token| format!("\"{}\"", token.to_ascii_lowercase()))
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
+fn rank_chunks(
+    rows: &[(i64, i64, String, Option<Vec<u8>>)],
+    qvec: &[u8; VECTOR_BYTES],
+    base: f64,
+    spread: f64,
+) -> Vec<Hit> {
+    let items: Vec<(i64, Vec<u8>)> = rows
+        .iter()
+        .filter_map(|row| {
+            row.3
+                .as_ref()
+                .filter(|vec| vec.len() == VECTOR_BYTES)
+                .map(|vec| (row.0, vec.clone()))
+        })
+        .collect();
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let distances: HashMap<i64, u32> = scan_blobs(qvec, &items, DOC_RERANK_LIMIT)
+        .into_iter()
+        .collect();
+    rows.iter()
+        .filter_map(|(id, _doc_id, text, _)| {
+            let distance = distances.get(id)?;
+            Some(Hit {
+                kind: "doc",
+                id: *id,
+                text: text.clone(),
+                score: base + spread * (1.0 - (*distance as f64) / (DIMS as f64)),
+                tokens: estimate_tokens(text),
+            })
+        })
+        .collect()
+}
+
+fn linked_docs(conn: &Connection, doc_ids: &[i64]) -> Vec<i64> {
+    if doc_ids.is_empty() {
+        return Vec::new();
+    }
+    let marks = vec!["?"; doc_ids.len()].join(",");
+    let sql = format!(
+        "SELECT dst_doc_id AS id FROM doc_link WHERE src_doc_id IN ({marks}) \
+         UNION SELECT src_doc_id AS id FROM doc_link WHERE dst_doc_id IN ({marks})"
+    );
+    let mut params: Vec<i64> = doc_ids.to_vec();
+    params.extend_from_slice(doc_ids);
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map(params_from_iter(params.iter()), |row| row.get::<_, i64>(0))
+    else {
+        return Vec::new();
+    };
+    let mut ids: Vec<i64> = rows.filter_map(Result::ok).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// FTS narrows chunks, vectors rerank them, then two link hops add neighbours.
+/// A scope the Python writer has not opened yet has no FTS table: return empty
+/// instead of failing the whole turn.
+pub fn doc_hits(conn: &Connection, query: &str, qvec: &[u8; VECTOR_BYTES]) -> Vec<Hit> {
+    let fts = fts_query(query);
+    if fts.is_empty() {
+        return Vec::new();
+    }
+    let Ok(mut stmt) =
+        conn.prepare("SELECT rowid FROM doc_chunk_fts WHERE doc_chunk_fts MATCH ? LIMIT ?")
+    else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map(rusqlite::params![fts, DOC_RERANK_LIMIT as i64], |row| {
+        row.get::<_, i64>(0)
+    }) else {
+        return Vec::new();
+    };
+    let ids: Vec<i64> = rows.filter_map(Result::ok).collect();
+    if ids.is_empty() {
+        return Vec::new();
+    }
+
+    let marks = vec!["?"; ids.len()].join(",");
+    let sql = format!("SELECT id, doc_id, text, vec FROM doc_chunk WHERE id IN ({marks})");
+    let Ok(mut chunk_stmt) = conn.prepare(&sql) else {
+        return Vec::new();
+    };
+    let Ok(chunk_rows) = chunk_stmt.query_map(params_from_iter(ids.iter()), |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<Vec<u8>>>(3)?,
+        ))
+    }) else {
+        return Vec::new();
+    };
+    let seed_rows: Vec<(i64, i64, String, Option<Vec<u8>>)> =
+        chunk_rows.filter_map(Result::ok).collect();
+
+    let mut hits = rank_chunks(&seed_rows, qvec, -0.5, 0.1);
+    let mut seen_chunks: HashSet<i64> = hits.iter().map(|hit| hit.id).collect();
+    let mut seen_docs: HashSet<i64> = seed_rows.iter().map(|row| row.1).collect();
+    let mut frontier: Vec<i64> = seen_docs.iter().copied().collect();
+    frontier.sort_unstable();
+
+    for depth in 0..DOC_LINK_DEPTH {
+        let mut neighbours: Vec<i64> = linked_docs(conn, &frontier)
+            .into_iter()
+            .filter(|id| !seen_docs.contains(id))
+            .collect();
+        neighbours.truncate(DOC_LINK_DOCS);
+        if neighbours.is_empty() {
+            break;
+        }
+        let marks = vec!["?"; neighbours.len()].join(",");
+        let sql = format!(
+            "SELECT id, doc_id, text, vec FROM doc_chunk \
+             WHERE doc_id IN ({marks}) ORDER BY doc_id, ordinal LIMIT ?"
+        );
+        let Ok(mut linked_stmt) = conn.prepare(&sql) else {
+            break;
+        };
+        let mut params: Vec<i64> = neighbours.clone();
+        params.push(DOC_RERANK_LIMIT as i64);
+        let Ok(linked_rows) = linked_stmt.query_map(params_from_iter(params.iter()), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<Vec<u8>>>(3)?,
+            ))
+        }) else {
+            break;
+        };
+        let linked_rows: Vec<(i64, i64, String, Option<Vec<u8>>)> =
+            linked_rows.filter_map(Result::ok).collect();
+        for hit in rank_chunks(&linked_rows, qvec, -0.6 - 0.02 * (depth as f64), 0.05) {
+            if seen_chunks.insert(hit.id) {
+                hits.push(hit);
+            }
+        }
+        seen_docs.extend(neighbours.iter().copied());
+        frontier = neighbours;
+    }
+
+    hits
+}
+
 pub fn t1(
     conn: &Connection,
     query: &str,
@@ -216,6 +376,7 @@ pub fn t1(
     }
 
     hits.extend(fact_hits);
+    hits.extend(doc_hits(conn, query, &qvec));
 
     // Skills are demand-injected: a turn that names an id gets that body, and
     // otherwise at most one skill whose name or trigger matches as whole
@@ -449,6 +610,76 @@ mod tests {
             Some(1),
             "a row-stored vector must be scanned"
         );
+    }
+
+    fn doc_conn() -> Connection {
+        let conn = seeded_conn();
+        conn.execute_batch(
+            "CREATE TABLE doc_chunk (id INTEGER PRIMARY KEY, doc_id INTEGER,
+                                     ordinal INTEGER, text TEXT NOT NULL, vec BLOB);
+             CREATE VIRTUAL TABLE doc_chunk_fts USING fts5(
+               text, content='doc_chunk', content_rowid='id');
+             CREATE TABLE doc_link (src_doc_id INTEGER, dst_doc_id INTEGER, kind TEXT);",
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn t1_returns_a_doc_chunk_for_a_matching_query() {
+        let conn = doc_conn();
+        let mut enc = BscEncoder::new(SEED, NGRAM);
+        let text = "The deploy target is staging.";
+        conn.execute(
+            "INSERT INTO doc_chunk (id, doc_id, ordinal, text, vec) VALUES (1,1,0,?,?)",
+            rusqlite::params![text, enc.encode_bits(text)],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO doc_chunk_fts (rowid, text) VALUES (1, ?)",
+            rusqlite::params![text],
+        )
+        .unwrap();
+
+        let hits = t1(&conn, "deploy target", 800).unwrap();
+        assert!(hits.iter().any(|hit| hit.kind == "doc" && hit.id == 1));
+    }
+
+    #[test]
+    fn t1_expands_a_linked_doc_chunk() {
+        let conn = doc_conn();
+        let mut enc = BscEncoder::new(SEED, NGRAM);
+        let seed = "The deploy target is staging.";
+        let neighbour = "Run the rollback procedure.";
+        conn.execute(
+            "INSERT INTO doc_chunk (id, doc_id, ordinal, text, vec) VALUES (1,1,0,?,?)",
+            rusqlite::params![seed, enc.encode_bits(seed)],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO doc_chunk (id, doc_id, ordinal, text, vec) VALUES (2,2,0,?,?)",
+            rusqlite::params![neighbour, enc.encode_bits(neighbour)],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO doc_chunk_fts (rowid, text) VALUES (1, ?)",
+            rusqlite::params![seed],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO doc_link (src_doc_id, dst_doc_id, kind) VALUES (1,2,'link')",
+            [],
+        )
+        .unwrap();
+
+        let hits = t1(&conn, "deploy target", 800).unwrap();
+        assert!(hits.iter().any(|hit| hit.kind == "doc" && hit.id == 2));
+    }
+
+    #[test]
+    fn fts_syntax_characters_do_not_panic() {
+        let conn = doc_conn();
+        assert!(doc_hits(&conn, "deploy AND \"target\" * :", &[0u8; VECTOR_BYTES]).is_empty());
     }
 
     #[test]
