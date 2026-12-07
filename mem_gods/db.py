@@ -43,6 +43,14 @@ def check_wal_supported(conn: sqlite3.Connection, path: Path) -> None:
         )
 
 
+def _rebuild_doc_fts(conn: sqlite3.Connection) -> None:
+    """Repair an empty FTS index over a non-empty doc_chunk table."""
+    chunks = conn.execute("SELECT COUNT(*) FROM doc_chunk").fetchone()[0]
+    indexed = conn.execute("SELECT COUNT(*) FROM doc_chunk_fts").fetchone()[0]
+    if chunks and not indexed:
+        conn.execute("INSERT INTO doc_chunk_fts(doc_chunk_fts) VALUES('rebuild')")
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Apply additive migrations to databases created by older versions."""
     fact_cols = {row[1] for row in conn.execute("PRAGMA table_info(fact)")}
@@ -75,6 +83,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "vec" not in view_cols:
         conn.execute("DROP VIEW IF EXISTS fact_current")
         conn.execute("CREATE VIEW fact_current AS SELECT * FROM fact WHERE tx_to IS NULL")
+
+    _rebuild_doc_fts(conn)
 
 
 def init_schema(conn: sqlite3.Connection) -> None:

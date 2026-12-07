@@ -141,3 +141,64 @@ CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- Documents are source files (markdown/plain text) discovered at SessionStart.
+-- The row is a cache of the file's identity so unchanged files are skipped.
+CREATE TABLE IF NOT EXISTS doc (
+  id           INTEGER PRIMARY KEY,
+  scope        TEXT    NOT NULL,
+  path         TEXT    NOT NULL,          -- absolute path at ingest time
+  title        TEXT,
+  mtime_ns     INTEGER,
+  size_bytes   INTEGER,
+  content_hash TEXT,
+  updated_at   INTEGER NOT NULL,
+  UNIQUE(scope, path)
+);
+CREATE INDEX IF NOT EXISTS doc_by_scope ON doc(scope);
+
+-- ~400-token chunks; vec is the same 128-byte hypervector used for facts.
+CREATE TABLE IF NOT EXISTS doc_chunk (
+  id          INTEGER PRIMARY KEY,
+  doc_id      INTEGER NOT NULL REFERENCES doc(id) ON DELETE CASCADE,
+  ordinal     INTEGER NOT NULL,
+  text        TEXT    NOT NULL,
+  token_count INTEGER NOT NULL,
+  vec         BLOB,
+  UNIQUE(doc_id, ordinal)
+);
+CREATE INDEX IF NOT EXISTS doc_chunk_by_doc ON doc_chunk(doc_id);
+CREATE INDEX IF NOT EXISTS idx_doc_chunk_missing_vec ON doc_chunk(id)
+  WHERE vec IS NULL;
+
+-- Derived [[wikilink]] / markdown-link edges between ingested documents.
+CREATE TABLE IF NOT EXISTS doc_link (
+  src_doc_id INTEGER NOT NULL REFERENCES doc(id) ON DELETE CASCADE,
+  dst_doc_id INTEGER NOT NULL REFERENCES doc(id) ON DELETE CASCADE,
+  kind       TEXT    NOT NULL DEFAULT 'link',
+  PRIMARY KEY (src_doc_id, dst_doc_id, kind)
+);
+CREATE INDEX IF NOT EXISTS doc_link_by_dst ON doc_link(dst_doc_id);
+
+-- Keyword narrowing over chunk text before the vector rerank.
+CREATE VIRTUAL TABLE IF NOT EXISTS doc_chunk_fts USING fts5(
+  text,
+  content='doc_chunk',
+  content_rowid='id',
+  tokenize='unicode61'
+);
+
+CREATE TRIGGER IF NOT EXISTS doc_chunk_ai AFTER INSERT ON doc_chunk BEGIN
+  INSERT INTO doc_chunk_fts(rowid, text) VALUES (new.id, new.text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS doc_chunk_ad AFTER DELETE ON doc_chunk BEGIN
+  INSERT INTO doc_chunk_fts(doc_chunk_fts, rowid, text)
+    VALUES('delete', old.id, old.text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS doc_chunk_au AFTER UPDATE ON doc_chunk BEGIN
+  INSERT INTO doc_chunk_fts(doc_chunk_fts, rowid, text)
+    VALUES('delete', old.id, old.text);
+  INSERT INTO doc_chunk_fts(rowid, text) VALUES (new.id, new.text);
+END;
