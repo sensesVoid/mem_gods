@@ -45,6 +45,16 @@ No tool call required. No vector DB to run. No API keys.
 
 **Current version:** `0.1.0`
 
+## Benchmarks
+
+Measured on the live-only row-vector path (see `BENCHMARKS.md`).
+
+![scan latency](assets/bench_scan.png)
+![context rot](assets/bench_rot.png)
+
+- 1M facts (40K live): scan ALL 2374.7 ms p50 vs scan LIVE 94.3 ms p50 (25.2x).
+- Context rot: MRR 1.0 and top-1 100% across 0–2000 noise facts; stale leakage 0.0.
+
 ## Who is this for?
 
 - **You're building an LLM agent** and tired of the model forgetting things between
