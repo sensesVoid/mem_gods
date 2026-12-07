@@ -101,3 +101,26 @@ jobs:
         with:
           files: artifacts/**/*.whl
           generate_release_notes: true
+
+  publish-pypi:
+    needs: release
+    runs-on: ubuntu-latest
+    # Trusted publishing (OIDC) — no long-lived token; configure the
+    # publisher on PyPI for this repo/workflow/environment first.
+    environment:
+      name: pypi
+      url: https://pypi.org/p/mem_gods
+    permissions:
+      id-token: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          path: artifacts
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: artifacts
+          # Skip already-uploaded files so a re-run of a partial release
+          # (e.g. one wheel failed) does not fail the whole job.
+          skip-existing: true

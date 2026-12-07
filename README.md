@@ -1,5 +1,9 @@
 # mem_gods
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/sensesVoid/mem_gods/main/mem_gods.png" alt="mem_gods logo" width="160" />
+</p>
+
 > **Push-based memory for LLM agents.** SQLite is the truth, a 128-byte hypervector
 > index is the rerank, and nothing waits for a tool call.
 
@@ -7,6 +11,7 @@
 [![Release](https://github.com/sensesVoid/mem_gods/actions/workflows/release.yml/badge.svg)](https://github.com/sensesVoid/mem_gods/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](https://github.com/sensesVoid/mem_gods/releases)
+[![PyPI](https://img.shields.io/pypi/v/mem_gods.svg)](https://pypi.org/project/mem_gods/)
 
 ---
 

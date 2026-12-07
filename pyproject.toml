@@ -5,9 +5,36 @@ build-backend = "maturin"
 [project]
 name = "mem_gods"
 version = "0.1.0"
-description = "Push-based memory for LLM agents: SQLite as truth, HDC as a bounded rerank index, no tool call required."
+description = "Push-based memory for LLM agents: SQLite is the truth, a 128-byte hypervector index is the rerank, no tool call required."
+readme = "README.md"
 requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Gerald Aton", email = "geraldaton082091@gmail.com" }]
+keywords = ["llm", "agent", "memory", "sqlite", "hypervector", "hdc", "mcp", "claude", "codex"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = ["sqac>=1.5.5", "cactus-compute>=4.3"]
+
+[project.urls]
+Homepage = "https://github.com/sensesVoid/mem_gods"
+Repository = "https://github.com/sensesVoid/mem_gods"
+Documentation = "https://github.com/sensesVoid/mem_gods#readme"
+Issues = "https://github.com/sensesVoid/mem_gods/issues"
+Releases = "https://github.com/sensesVoid/mem_gods/releases"
+Changelog = "https://github.com/sensesVoid/mem_gods/releases"
 
 [project.scripts]
 mem-gods = "mem_gods.cli:main"
@@ -18,6 +45,7 @@ bindings = "pyo3"
 features = ["python"]
 module-name = "mem_gods._rust"
 python-source = "."
+include = ["mem_gods.png", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

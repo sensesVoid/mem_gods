@@ -80,10 +80,13 @@ def _runs_here(py: str, abi: str, target: str) -> bool:
 def _check_contents(path: Path) -> None:
     with zipfile.ZipFile(path) as wheel:
         members = wheel.namelist()
+        # Top-level files shipped alongside the package (license, logo) are allowed.
+        allowed_top = {"LICENSE", "mem_gods.png", "README.md"}
         stray = [
             m
             for m in members
             if not m.startswith(("mem_gods/", "mem_gods-", "mem_gods_"))
+            and m not in allowed_top
         ]
         if stray:
             raise SystemExit(f"{path.name}: unexpected members {stray[:5]}")
