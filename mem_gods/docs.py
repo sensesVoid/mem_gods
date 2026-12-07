@@ -290,6 +290,88 @@ def _rebuild_links(conn, scope: str, maps) -> int:
     return links
 
 
+def _prune_deleted(conn, scope: str, search_roots: list[Path], seen: set[str],
+                   report: dict) -> None:
+    """Remove documents that disappeared from the walked roots."""
+    for row in conn.execute(
+        "SELECT id, path FROM doc WHERE scope=?", (scope,)
+    ).fetchall():
+        path = Path(row["path"])
+        if (
+            any(_is_under(path, root) for root in search_roots)
+            and str(path.resolve()) not in seen
+        ):
+            conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
+            report["deleted"] += 1
+
+
+def _ingest_file(conn, scope: str, key: str, path: Path, now: int, report: dict) -> None:
+    """Ingest one file, updating the report in place."""
+    row = conn.execute(
+        "SELECT id, mtime_ns, size_bytes, content_hash FROM doc"
+        " WHERE scope=? AND path=?",
+        (scope, key),
+    ).fetchone()
+    try:
+        stat = path.stat()
+    except OSError:
+        if row is not None:
+            conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
+        report["skipped"] += 1
+        return
+    if stat.st_size > MAX_FILE_BYTES:
+        if row is not None:
+            conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
+        report["skipped"] += 1
+        return
+    if (
+        row is not None
+        and row["mtime_ns"] == stat.st_mtime_ns
+        and row["size_bytes"] == stat.st_size
+    ):
+        return
+
+    try:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        if row is not None:
+            conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
+        report["skipped"] += 1
+        return
+
+    if not text.strip():
+        if row is not None:
+            conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
+        report["skipped"] += 1
+        return
+
+    digest = hashlib.sha256(raw).hexdigest()
+    if row is not None and row["content_hash"] == digest:
+        conn.execute(
+            "UPDATE doc SET mtime_ns=?, size_bytes=?, updated_at=?"
+            " WHERE id=?",
+            (stat.st_mtime_ns, stat.st_size, now, row["id"]),
+        )
+        return
+
+    title = _title(text, path)
+    doc_id = _upsert_doc(conn, scope, key, title, stat, digest, now)
+    chunks = chunk_text(text)
+    conn.execute("DELETE FROM doc_chunk WHERE doc_id=?", (doc_id,))
+    conn.execute("DELETE FROM doc_link WHERE src_doc_id=?", (doc_id,))
+    for ordinal, chunk in enumerate(chunks):
+        conn.execute(
+            "INSERT INTO doc_chunk"
+            " (doc_id, ordinal, text, token_count, vec)"
+            " VALUES (?,?,?,?,?)",
+            (doc_id, ordinal, chunk, estimate_tokens(chunk),
+             encode_text(chunk)),
+        )
+    report["docs"] += 1
+    report["chunks"] += len(chunks)
+
+
 def ingest(
     conn,
     scope: str,
@@ -325,83 +407,12 @@ def ingest(
 
                 key = str(path.resolve())
                 seen.add(key)
-                row = conn.execute(
-                    "SELECT id, mtime_ns, size_bytes, content_hash FROM doc"
-                    " WHERE scope=? AND path=?",
-                    (scope, key),
-                ).fetchone()
-                try:
-                    stat = path.stat()
-                except OSError:
-                    if row is not None:
-                        conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
-                    report["skipped"] += 1
-                    continue
-                if stat.st_size > MAX_FILE_BYTES:
-                    if row is not None:
-                        conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
-                    report["skipped"] += 1
-                    continue
-                if (
-                    row is not None
-                    and row["mtime_ns"] == stat.st_mtime_ns
-                    and row["size_bytes"] == stat.st_size
-                ):
-                    continue
-
-                try:
-                    raw = path.read_bytes()
-                    text = raw.decode("utf-8-sig")
-                except (OSError, UnicodeDecodeError):
-                    if row is not None:
-                        conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
-                    report["skipped"] += 1
-                    continue
-
-                if not text.strip():
-                    if row is not None:
-                        conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
-                    report["skipped"] += 1
-                    continue
-
-                digest = hashlib.sha256(raw).hexdigest()
-                if row is not None and row["content_hash"] == digest:
-                    conn.execute(
-                        "UPDATE doc SET mtime_ns=?, size_bytes=?, updated_at=?"
-                        " WHERE id=?",
-                        (stat.st_mtime_ns, stat.st_size, now, row["id"]),
-                    )
-                    continue
-
-                title = _title(text, path)
-                doc_id = _upsert_doc(conn, scope, key, title, stat, digest, now)
-                chunks = chunk_text(text)
-                conn.execute("DELETE FROM doc_chunk WHERE doc_id=?", (doc_id,))
-                conn.execute("DELETE FROM doc_link WHERE src_doc_id=?", (doc_id,))
-                for ordinal, chunk in enumerate(chunks):
-                    conn.execute(
-                        "INSERT INTO doc_chunk"
-                        " (doc_id, ordinal, text, token_count, vec)"
-                        " VALUES (?,?,?,?,?)",
-                        (doc_id, ordinal, chunk, estimate_tokens(chunk),
-                         encode_text(chunk)),
-                    )
-                report["docs"] += 1
-                report["chunks"] += len(chunks)
+                _ingest_file(conn, scope, key, path, now, report)
             if budget_hit:
                 break
 
         if not budget_hit:
-            for row in conn.execute(
-                "SELECT id, path FROM doc WHERE scope=?", (scope,)
-            ).fetchall():
-                path = Path(row["path"])
-                if (
-                    any(_is_under(path, root) for root in search_roots)
-                    and str(path.resolve()) not in seen
-                ):
-                    conn.execute("DELETE FROM doc WHERE id=?", (row["id"],))
-                    report["deleted"] += 1
+            _prune_deleted(conn, scope, search_roots, seen, report)
 
         maps = _link_maps(conn, scope)
         if report["docs"] or report["deleted"]:

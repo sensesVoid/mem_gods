@@ -1,4 +1,4 @@
-"""Phase 0 (corrected) — live-set measurement for mem_gods recall.
+"""Live-set measurement for mem_gods recall.
 
 The recall path only ranks *current* beliefs (``fact_current`` == ``tx_to IS NULL``),
 but ``vectors.scan`` reads every record in ``vectors.bin``, including superseded
@@ -134,7 +134,7 @@ def main():
     }
 
     print("\n" + "=" * 60)
-    print("PHASE 0 — LIVE-SET MEASUREMENT")
+    print("LIVE-SET MEASUREMENT")
     print("=" * 60)
     print(f"total facts      : {args.total:,}")
     print(f"live facts       : {args.live:,}  ({100*report['live_ratio']:.1f}%)")

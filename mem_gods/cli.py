@@ -66,21 +66,26 @@ def docs_status(scope_dir: Path, do_ingest: bool = False) -> dict:
         conn.close()
 
 
-def _print_docs_report(report: dict, as_json: bool = False) -> None:
+def _format_docs_report(report: dict, as_json: bool = False) -> str:
     if as_json:
-        print(json.dumps(report, sort_keys=True), flush=True)
-        return
+        return json.dumps(report, sort_keys=True)
+    lines: list[str] = []
     if report["ingest"] is not None:
         run = report["ingest"]
-        print(f"ingested  : {run['docs']} documents")
-        print(f"new chunks: {run['chunks']}")
-        print(f"skipped   : {run['skipped']} files")
-        print(f"deleted   : {run['deleted']} documents")
-    print(f"scope     : {report['scope']}")
-    print(f"docs      : {report['docs']}")
-    print(f"chunks    : {report['chunks']}")
-    print(f"links     : {report['links']}")
-    print(f"missing   : {report['missing_vectors']} doc chunks without vectors")
+        lines.append(f"ingested  : {run['docs']} documents")
+        lines.append(f"new chunks: {run['chunks']}")
+        lines.append(f"skipped   : {run['skipped']} files")
+        lines.append(f"deleted   : {run['deleted']} documents")
+    lines.append(f"scope     : {report['scope']}")
+    lines.append(f"docs      : {report['docs']}")
+    lines.append(f"chunks    : {report['chunks']}")
+    lines.append(f"links     : {report['links']}")
+    lines.append(f"missing   : {report['missing_vectors']} doc chunks without vectors")
+    return "\n".join(lines)
+
+
+def _print_docs_report(report: dict, as_json: bool = False) -> None:
+    print(_format_docs_report(report, as_json), flush=True)
 
 
 def docs_watch(

@@ -165,6 +165,19 @@ def _validate(arguments: dict) -> ExtractedFact:
     )
 
 
+def _expand_arguments(arguments: dict) -> list[dict]:
+    """Flatten one model call into zero or more fact-shaped dicts."""
+    # A single call may carry every fact in an array (commonly `facts`);
+    # older callers may hand back one flat fact object or a bare list.
+    if isinstance(arguments, list):
+        return [item for item in arguments if isinstance(item, dict)]
+    for key in ("facts", "items", "records", "memories", "entries"):
+        value = arguments.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+    return [arguments]
+
+
 def extract(turns: list[Turn], model: Extractor) -> list[ExtractedFact]:
     """One model call; every returned call becomes a fact or is dropped."""
     if not turns:
@@ -179,24 +192,7 @@ def extract(turns: list[Turn], model: Extractor) -> list[ExtractedFact]:
         arguments = call.get("arguments")
         if not isinstance(arguments, dict):
             continue
-        # A single call may carry every fact in an array (commonly `facts`);
-        # older callers may hand back one flat fact object or a bare list.
-        if isinstance(arguments, list):
-            for item in arguments:
-                if isinstance(item, dict):
-                    arguments_list.append(item)
-            continue
-        expanded = False
-        for key in ("facts", "items", "records", "memories", "entries"):
-            value = arguments.get(key)
-            if isinstance(value, list):
-                for item in value:
-                    if isinstance(item, dict):
-                        arguments_list.append(item)
-                expanded = True
-                break
-        if not expanded:
-            arguments_list.append(arguments)
+        arguments_list.extend(_expand_arguments(arguments))
 
     facts: list[ExtractedFact] = []
     for arguments in arguments_list:

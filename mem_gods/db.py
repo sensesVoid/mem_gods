@@ -60,10 +60,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     episode_cols = {row[1] for row in conn.execute("PRAGMA table_info(episode)")}
     if "consumed_at" not in episode_cols:
         conn.execute("ALTER TABLE episode ADD COLUMN consumed_at INTEGER")
-        # The old batch extractor processed episodes in id order and stamped
-        # every fact with the first of them, so everything up to the newest
-        # referenced episode is already done. Mark it, or the upgrade would
-        # re-extract (and duplicate) the whole history on the next Stop.
+        # Mark episodes already extracted by older versions to avoid re-extracting.
         conn.execute(
             "UPDATE episode SET consumed_at = CAST(strftime('%s','now') AS INTEGER) * 1000"
             " WHERE consumed_at IS NULL AND id <= COALESCE("
@@ -77,8 +74,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     delivery_cols = {row[1] for row in conn.execute("PRAGMA table_info(delivery)")}
     if "created_at" not in delivery_cols:
         conn.execute("ALTER TABLE delivery ADD COLUMN created_at INTEGER")
-    # The view's ``*`` was expanded when it was created, so a pre-vec view does
-    # not expose the new column. Recreate it if needed.
+    # Recreate the view if an older version expanded ``*`` before vec existed.
     view_cols = {row[1] for row in conn.execute("PRAGMA table_info(fact_current)")}
     if "vec" not in view_cols:
         conn.execute("DROP VIEW IF EXISTS fact_current")
@@ -99,8 +95,7 @@ def open_db(scope_dir: Path) -> sqlite3.Connection:
     scope_dir.mkdir(parents=True, exist_ok=True)
     path = scope_dir / DB_NAME
 
-    # isolation_level=None: autocommit, so explicit transactions in Task 6 are
-    # the only transactions and busy_timeout governs every write.
+    # Autocommit mode: explicit transactions only, busy_timeout governs writes.
     conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
     # Named-column rows everywhere: callers index by column name, not position.
     conn.row_factory = sqlite3.Row
