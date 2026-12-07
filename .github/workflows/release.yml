@@ -16,14 +16,22 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            zig: false
+          # aarch64 Linux is cross-compiled: the runner has no aarch64
+          # toolchain, so zig is the linker. It also keeps the wheel
+          # manylinux-portable instead of linking the runner's glibc.
           - os: ubuntu-latest
             target: aarch64-unknown-linux-gnu
+            zig: true
           - os: macos-latest
             target: x86_64-apple-darwin
+            zig: false
           - os: macos-latest
             target: aarch64-apple-darwin
+            zig: false
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            zig: false
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -36,8 +44,34 @@ jobs:
           python-version: "3.12"
       - name: Install maturin
         run: pip install "maturin==1.16.0"
+      - name: Install zig cross linker
+        if: matrix.zig
+        shell: bash
+        run: |
+          pip install "ziglang==0.17.1"
+          # The wheel ships the zig binary inside the package and only exposes
+          # `python-zig`, so maturin cannot see it until the directory is on PATH.
+          zig_dir=$(python -c "import os, ziglang; print(os.path.dirname(ziglang.__file__))")
+          echo "$zig_dir" >> "$GITHUB_PATH"
       - name: Build wheel
-        run: maturin build --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          args=(--target "${{ matrix.target }}")
+          if [ "${{ matrix.zig }}" = "true" ]; then
+            # Cross builds cannot run a target interpreter, so maturin needs the
+            # Python version to target explicitly (-i rejects bare paths).
+            pyver=$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
+            args+=(--zig -i "$pyver")
+          fi
+          maturin build "${args[@]}"
+      # Fails the job rather than publishing a wheel that cannot be imported,
+      # was built for the wrong target, or carries the previous version number.
+      - name: Smoke test wheel
+        shell: bash
+        run: |
+          python scripts/check_wheel.py target/wheels/*.whl \
+            --tag "${{ github.ref_name }}" \
+            --target "${{ matrix.target }}"
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
@@ -55,6 +89,13 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           path: artifacts
+      # A release with no wheels is worse than a failed release: it is a
+      # download page that 404s.
+      - name: Check wheels are present
+        shell: bash
+        run: |
+          find artifacts -name '*.whl'
+          test "$(find artifacts -name '*.whl' | wc -l)" -gt 0
       - name: Create release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
