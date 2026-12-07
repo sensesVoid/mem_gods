@@ -1,8 +1,8 @@
-"""mem-gods compact: backfill row vectors and rebuild the sidecar."""
+"""mem-gods compact: backfill row vectors (sidecar no longer maintained)."""
 
 from mem_gods.cli import compact
 from mem_gods.db import open_db
-from mem_gods.vectors import VECTOR_BYTES, VectorStore, encode_text
+from mem_gods.vectors import encode_text
 
 
 def _seed(scope_dir):
@@ -23,7 +23,7 @@ def _seed(scope_dir):
     conn.close()
 
 
-def test_compact_backfills_and_rebuilds_sidecar(tmp_path):
+def test_compact_backfills_row_vectors(tmp_path):
     scope = tmp_path / "scope"
     _seed(scope)
 
@@ -38,10 +38,13 @@ def test_compact_backfills_and_rebuilds_sidecar(tmp_path):
     )
     conn.close()
 
-    vs = VectorStore(scope / "vectors.bin")
-    assert len(vs) == 4                     # dense through the highest id
-    assert vs.get(2) == encode_text("Releases ship from main.")
-    assert vs.get(3) == bytes(VECTOR_BYTES)  # gap filled with a zero record
+    # The sidecar is no longer rebuilt by compact; row vectors are the source.
+    conn = open_db(scope)
+    rows = conn.execute("SELECT id, vec FROM fact ORDER BY id").fetchall()
+    assert {r["id"]: bytes(r["vec"]) for r in rows}[2] == encode_text(
+        "Releases ship from main."
+    )
+    conn.close()
 
 
 def test_compact_is_idempotent(tmp_path):

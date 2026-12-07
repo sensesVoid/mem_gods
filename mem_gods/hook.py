@@ -205,7 +205,9 @@ def _extract_new_episodes(
                  "fact", now, now, ENC_VER, vec),
             )
             fact_id = cursor.lastrowid
-            vectors.append(fact_id, vec)
+            # vec is stored on the row (fact.vec); the sidecar (vectors.bin) is no
+            # longer maintained on the write path. Readers fall back to it only
+            # for scopes that predate fact.vec, and those heal via backfill.
             written += 1
             if fact.contradicts is not None:
                 apply_correction(conn, fact.contradicts, fact_id,
