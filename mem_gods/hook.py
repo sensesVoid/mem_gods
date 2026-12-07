@@ -14,6 +14,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from mem_gods.db import UnsupportedStorage, open_db
+from mem_gods.docs import ingest
 from mem_gods.extract import extract
 from mem_gods.guard import looks_sensitive, redact
 from mem_gods.health import JOB_MAX_ATTEMPTS
@@ -34,6 +35,9 @@ EXTRACT_EPISODE_CAP = 8
 # before the rest waits for the next session. A single model call cannot be
 # interrupted, so the real worst case is one call plus this budget.
 DRAIN_BUDGET_S = 2.0
+# Document ingestion shares the SessionStart critical path. One second keeps a
+# large notes tree from delaying the first packet; the next session continues.
+INGEST_BUDGET_S = 1.0
 
 
 def _report_health(conn, scope_dir) -> None:
@@ -341,6 +345,10 @@ def handle(event: dict, model=None) -> dict:
         if name == "SessionStart":
             hits = recall(conn, scope, "", tier="T0")
             _report_health(conn, scope_dir)
+            # Documents are refreshed before the next turn's T1 recall. Bounded
+            # and swallowed: a broken file must not cost the session.
+            with suppress(Exception):
+                ingest(conn, scope, now, budget_s=INGEST_BUDGET_S)
             # Pick up work a previous Stop could not finish. Bounded and
             # swallowed: the packet above is already correct without it.
             with suppress(Exception):

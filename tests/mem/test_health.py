@@ -32,6 +32,23 @@ def test_missing_row_vectors_are_reported(tmp_path):
     conn.close()
 
 
+def test_missing_doc_chunk_vectors_are_reported(tmp_path):
+    scope = tmp_path / "scope"
+    conn = open_db(scope)
+    conn.execute(
+        "INSERT INTO doc (scope, path, updated_at) VALUES ('s','a.md',1)"
+    )
+    doc_id = conn.execute("SELECT id FROM doc").fetchone()[0]
+    conn.execute(
+        "INSERT INTO doc_chunk (doc_id, ordinal, text, token_count, vec)"
+        " VALUES (?,?,?,?,NULL)",
+        (doc_id, 0, "text", 1),
+    )
+
+    assert any("doc chunk" in p for p in problems(conn))
+    conn.close()
+
+
 def test_an_abandoned_extraction_is_reported(tmp_path):
     scope = tmp_path / "scope"
     conn = open_db(scope)

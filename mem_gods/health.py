@@ -29,6 +29,17 @@ def problems(conn: sqlite3.Connection) -> list[str]:
             "(Stop backfills them)"
         )
 
+    missing_docs = conn.execute(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM doc_chunk WHERE vec IS NULL LIMIT ?)",
+        (PROBE_CAP,),
+    ).fetchone()[0]
+    if missing_docs:
+        more = "+" if missing_docs >= PROBE_CAP else ""
+        out.append(
+            f"{missing_docs}{more} doc chunk(s) have no vector yet "
+            "(SessionStart re-ingests changed files)"
+        )
+
     # A job stays pending while it has attempts left; one that exhausted them
     # never finishes, so it would otherwise wait silently forever.
     abandoned = conn.execute(
