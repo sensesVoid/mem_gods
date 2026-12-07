@@ -194,8 +194,20 @@ def test_stored_tool_output_is_redacted(tmp_path):
     assert "[REDACTED]" in raw
 
 
-def test_session_start_warns_on_stderr_when_degraded(seeded_scope, capsys):
-    out = handle({"hook_event_name": "SessionStart", "cwd": str(seeded_scope)})
+def test_session_start_warns_on_stderr_when_degraded(tmp_path, capsys):
+    scope = tmp_path / "scope"
+    conn = open_db(scope)
+    conn.execute(
+        "INSERT INTO fact (id, statement, kind, valid_from, tx_from, enc_ver, vec)"
+        " VALUES (1, 'Releases ship from main.', 'fact', 1, 1, 1, NULL)"
+    )
+    conn.execute(
+        "INSERT INTO agent_state (scope, section, key, body, updated_at) VALUES (?,?,?,?,?)",
+        (str(scope), "identity", "", "You are a careful engineer.", 1),
+    )
+    conn.close()
+
+    out = handle({"hook_event_name": "SessionStart", "cwd": str(scope)})
 
     assert "memory degraded" in capsys.readouterr().err
     assert out["hookSpecificOutput"]["additionalContext"]

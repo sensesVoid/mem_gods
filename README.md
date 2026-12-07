@@ -25,8 +25,8 @@ Under the hood it's three small ideas:
 
 1. **SQLite is the truth.** Facts, skills, agent state, and episodes live in one
    local SQLite file. No external service, no network, no daemon.
-2. **A 128-byte hypervector sidecar** (`vectors.bin`) ranks facts by Hamming
-   distance. It's a derived cache — rebuild it from the facts any time.
+2. **A 128-byte hypervector** stored on each fact row (`fact.vec`) ranks facts
+   by Hamming distance. It's derived state — backfilled automatically.
 3. **Two tiers, by construction.** T0 is static working state rendered at session
    start; T1 is the per-turn push of current beliefs reranked by the index, plus
    skills whose trigger keys match the turn. Both assemble greedily under a token
@@ -73,7 +73,7 @@ That is the whole setup: no migration step, no per-project configuration, and
 no command the model has to remember. The schema upgrades itself when a scope
 is opened, and rows written by older versions heal in the background.
 
-If memory is ever degraded (for example a half-written `vectors.bin`), session
+If memory is ever degraded (for example facts without a row vector), session
 start says so on **stderr** — it never spends prompt tokens on diagnostics.
 
 From a local build, the same single line:
@@ -93,7 +93,7 @@ Or grab a prebuilt wheel for your platform from the latest release:
 ```python
 from mem_gods.recall import recall
 
-hits = recall(conn, vectors, scope="my-project", query="what did we decide about auth?")
+hits = recall(conn, scope="my-project", query="what did we decide about auth?")
 for h in hits:
     print(h.why, "->", h.text)
 ```
@@ -123,9 +123,7 @@ Single build: a Rust binary (`mem-gods-hook`) that opens the SQLite store
 read-only and writes no `delivery` rows. Each fact's 128-byte hypervector lives
 in `fact.vec`, and a partial index on `tx_to IS NULL` lets a turn rank only the
 current beliefs — the read is O(live), not O(total), and stays flat as history
-grows. The hypervector sidecar (`vectors.bin`, 128 bytes per fact) remains a
-derived cache that can be rebuilt from the facts at any time; scopes written by
-older versions still fall back to it and heal themselves in the background.
+grows. Rows written by older versions heal themselves in the background.
 No ANN index is used: measured exact live-only scans met the latency budget.
 
 ```
@@ -133,7 +131,6 @@ No ANN index is used: measured exact live-only scans met the latency budget.
 │  mem-gods-hook (Rust, SIMD)                         │
 │  └─ SQLite = truth  (facts, skills, state, episodes) │
 │  └─ fact.vec = 128-byte HDC row vectors (rerank)    │
-│  └─ vectors.bin = derived sidecar (fallback/rebuild)│
 │  └─ opens DB read-only, writes no delivery rows     │
 └─────────────────────────────────────────────────────┘
 ```

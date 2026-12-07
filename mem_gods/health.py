@@ -7,9 +7,6 @@ bounded: the probe must not turn into the very table scan it is warning about.
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
-
-from mem_gods.vectors import VECTOR_BYTES
 
 PROBE_CAP = 1000
 # Retries a queued extraction gets before it is left alone. Lives here because
@@ -17,7 +14,7 @@ PROBE_CAP = 1000
 JOB_MAX_ATTEMPTS = 3
 
 
-def problems(conn: sqlite3.Connection, scope_dir: Path) -> list[str]:
+def problems(conn: sqlite3.Connection) -> list[str]:
     """Human-readable degradations; an empty list means the scope is healthy."""
     out: list[str] = []
 
@@ -29,7 +26,7 @@ def problems(conn: sqlite3.Connection, scope_dir: Path) -> list[str]:
         more = "+" if missing >= PROBE_CAP else ""
         out.append(
             f"{missing}{more} facts have no row vector yet "
-            "(Stop backfills them; recall falls back to the sidecar meanwhile)"
+            "(Stop backfills them)"
         )
 
     # A job stays pending while it has attempts left; one that exhausted them
@@ -62,20 +59,4 @@ def problems(conn: sqlite3.Connection, scope_dir: Path) -> list[str]:
             "(SessionStart retries one queued batch; the next Stop picks up the rest)"
         )
 
-    sidecar = Path(scope_dir) / "vectors.bin"
-    if sidecar.exists():
-        size = sidecar.stat().st_size
-        if size % VECTOR_BYTES:
-            out.append(
-                f"vectors.bin is {size} bytes, not a whole number of "
-                f"{VECTOR_BYTES}-byte records"
-            )
-        else:
-            records = size // VECTOR_BYTES
-            max_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM fact").fetchone()[0]
-            if missing and records < max_id:
-                out.append(
-                    f"vectors.bin covers {records} of {max_id} facts; rows past "
-                    "that point cannot rank until their row vector is healed"
-                )
     return out

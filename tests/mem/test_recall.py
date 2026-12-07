@@ -2,7 +2,7 @@
 
 from mem_gods.db import open_db
 from mem_gods.recall import recall, record_delivery
-from mem_gods.vectors import VectorStore, encode_text
+from mem_gods.vectors import encode_text
 
 
 def test_t1_respects_budget(seeded):
@@ -39,8 +39,7 @@ def test_t1_uses_row_vectors_without_sidecar(tmp_path):
         (1, stmt, "fact", 1, 1, 1, encode_text(stmt)),
     )
     conn.commit()
-    vectors = VectorStore(scope_dir / "vectors.bin")  # deliberately empty
-    hits = recall(conn, vectors, str(scope_dir), "deploy target")
+    hits = recall(conn, str(scope_dir), "deploy target")
     assert any(h.kind == "fact" and h.id == 1 for h in hits)
     conn.close()
 

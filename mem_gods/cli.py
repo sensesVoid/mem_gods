@@ -1,10 +1,8 @@
 """mem-gods command line: one-shot maintenance over a memory scope.
 
 ``mem-gods compact`` brings an older scope up to the current storage shape:
-it backfills ``fact.vec`` for rows written before vectors lived on the row. The
-hypervector sidecar (``vectors.bin``) is no longer maintained on the write path;
-legacy scopes that still carry one keep using it as a read fallback until their
-rows are fully healed. Both are derived from the statements, so it is safe to rerun.
+it backfills ``fact.vec`` for rows written before vectors lived on the row.
+Vectors are derived from the statements, so it is safe to rerun.
 """
 
 from __future__ import annotations
@@ -19,7 +17,7 @@ from mem_gods.scope import resolve_scope
 
 
 def compact(scope_dir: Path) -> dict:
-    """Backfill missing row vectors. The sidecar is no longer rebuilt."""
+    """Backfill missing row vectors."""
     scope_dir = Path(scope_dir)
     conn = open_db(scope_dir)
     try:
@@ -88,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("hook", help="run the hook on stdin (the harness calls this)")
 
     p_compact = sub.add_parser(
-        "compact", help="backfill row vectors and rebuild vectors.bin (offline ops)"
+        "compact", help="backfill row vectors (offline ops)"
     )
     p_compact.add_argument(
         "--scope",

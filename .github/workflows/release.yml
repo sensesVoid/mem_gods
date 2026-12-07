@@ -78,8 +78,26 @@ jobs:
           name: wheel-${{ matrix.target }}
           path: target/wheels/*.whl
 
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+      - name: Install maturin
+        run: pip install "maturin==1.16.0"
+      - name: Build sdist
+        shell: bash
+        run: maturin sdist
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: sdist
+          path: target/wheels/*.tar.gz
+
   release:
-    needs: build
+    needs: [build, sdist]
     runs-on: ubuntu-latest
     # Only this job publishes; the build matrix stays read-only.
     permissions:
@@ -91,15 +109,17 @@ jobs:
           path: artifacts
       # A release with no wheels is worse than a failed release: it is a
       # download page that 404s.
-      - name: Check wheels are present
+      - name: Check artifacts are present
         shell: bash
         run: |
-          find artifacts -name '*.whl'
+          find artifacts -name '*.whl' -o -name '*.tar.gz'
           test "$(find artifacts -name '*.whl' | wc -l)" -gt 0
       - name: Create release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
-          files: artifacts/**/*.whl
+          files: |
+            artifacts/**/*.whl
+            artifacts/**/*.tar.gz
           generate_release_notes: true
 
   publish-pypi:
@@ -119,11 +139,12 @@ jobs:
           path: artifacts
       # Flatten the per-target artifact directories into one flat dist/ so the
       # publish action sees only wheel files (it chokes on subdirectories).
-      - name: Collect wheels
+      - name: Collect distributions
         shell: bash
         run: |
           mkdir -p dist
           find artifacts -name '*.whl' -exec cp {} dist/ \;
+          find artifacts -name '*.tar.gz' -exec cp {} dist/ \;
           ls -la dist
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

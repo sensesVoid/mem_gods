@@ -87,9 +87,6 @@ def test_a_superseded_identical_statement_does_not_block_the_import(tmp_path, tm
         " VALUES (?,?,?,?,?,?)",
         ("Deploy target is staging.", "fact", 1, 1, 2, 1),
     )
-    from mem_gods.vectors import encode_text
-
-    tmp_db[1].append(1, encode_text("Deploy target is staging."))
     path = tmp_path / "again.sqac"
     write_cartridge(path, CartridgeHeader(name="again"), {}, [
         conftest._cartridge_entry(
@@ -134,6 +131,6 @@ def test_an_imported_skill_is_findable_by_its_trigger(tmp_path, tmp_db):
     ])
     import_cartridge(path, *tmp_db, scope="test")
 
-    hits = recall(tmp_db[0], tmp_db[1], "test", query="ready to deploy?")
+    hits = recall(tmp_db[0], "test", query="ready to deploy?")
 
     assert any(h.kind == "skill" for h in hits)

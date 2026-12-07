@@ -1,10 +1,9 @@
 """Self-maintenance that the hook runs itself — agents never call anything.
 
 The hypervector on each fact is derived state. Rows written by older versions
-lack it, and readers fall back to the sidecar for those rows. This backfills
-them a bounded batch at a time, so the fast row-vector path takes over by
-itself. A fully migrated scope does no work at all: the partial index on NULL
-vectors makes the "anything missing?" probe cheap.
+lack it. This backfills them a bounded batch at a time, so the fast row-vector
+path takes over by itself. A fully migrated scope does no work at all: the
+partial index on NULL vectors makes the "anything missing?" probe cheap.
 """
 
 from __future__ import annotations

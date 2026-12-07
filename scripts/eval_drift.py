@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mem_gods.db import open_db
 from mem_gods.recall import TIER_BUDGETS, recall
-from mem_gods.vectors import VectorStore, encode_text
+from mem_gods.vectors import encode_text
 
 SCOPE_NOW = 1_700_000_000_000
 SCHEMA_VERSION = 1
@@ -61,7 +61,6 @@ def build_scope(root: Path, n_topics: int, n_noise: int, *, supersede: bool = Tr
         shutil.rmtree(scope_dir)
     scope_dir.mkdir(parents=True, exist_ok=True)
     conn = open_db(scope_dir)
-    vectors = VectorStore(scope_dir / "vectors.bin")
 
     fact_id = 1
     ground_truth: dict[str, set[int]] = {}
@@ -76,18 +75,18 @@ def build_scope(root: Path, n_topics: int, n_noise: int, *, supersede: bool = Tr
         fact_id += 2
 
         conn.execute(
-            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, tx_to, enc_ver) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (cur_id, cur_stmt, "fact", SCOPE_NOW, SCOPE_NOW, None, SCHEMA_VERSION),
+            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, tx_to, enc_ver, vec) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (cur_id, cur_stmt, "fact", SCOPE_NOW, SCOPE_NOW, None, SCHEMA_VERSION,
+             encode_text(cur_stmt)),
         )
         conn.execute(
-            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, tx_to, enc_ver) "
-            "VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, tx_to, enc_ver, vec) "
+            "VALUES (?,?,?,?,?,?,?,?)",
             (old_id, old_stmt, "fact", SCOPE_NOW, SCOPE_NOW,
-             (SCOPE_NOW + 1000) if supersede else None, SCHEMA_VERSION),
+             (SCOPE_NOW + 1000) if supersede else None, SCHEMA_VERSION,
+             encode_text(old_stmt)),
         )
-        vectors.append(cur_id, encode_text(cur_stmt))
-        vectors.append(old_id, encode_text(old_stmt))
 
         query = f"what is the {subject}"
         ground_truth[query] = {cur_id}
@@ -97,23 +96,23 @@ def build_scope(root: Path, n_topics: int, n_noise: int, *, supersede: bool = Tr
     for i in range(n_noise):
         stmt = f"Noise fact number {i}: the weather in city {i % 50} is mild today."
         conn.execute(
-            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, tx_to, enc_ver) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (fact_id, stmt, "fact", SCOPE_NOW, SCOPE_NOW, None, SCHEMA_VERSION),
+            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, tx_to, enc_ver, vec) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (fact_id, stmt, "fact", SCOPE_NOW, SCOPE_NOW, None, SCHEMA_VERSION,
+             encode_text(stmt)),
         )
-        vectors.append(fact_id, encode_text(stmt))
         fact_id += 1
 
     conn.commit()
-    return conn, vectors, str(scope_dir), ground_truth, topics
+    return conn, str(scope_dir), ground_truth, topics
 
 
-def run_queries(conn, vectors, scope, ground_truth):
+def run_queries(conn, scope, ground_truth):
     results = []
     latencies = []
     for query, expected_ids in ground_truth.items():
         t0 = time.perf_counter()
-        hits = recall(conn, vectors, scope, query, tier="T1")
+        hits = recall(conn, scope, query, tier="T1")
         dt_ms = (time.perf_counter() - t0) * 1000.0
         latencies.append(dt_ms)
 
@@ -188,9 +187,9 @@ def aggregate(results, latencies):
 def rot_curve(root: Path, noise_levels, n_topics=10):
     curve = []
     for n_noise in noise_levels:
-        conn, vectors, scope, gt, _ = build_scope(root / f"noise_{n_noise}", n_topics, n_noise)
+        conn, scope, gt, _ = build_scope(root / f"noise_{n_noise}", n_topics, n_noise)
         try:
-            results, lats = run_queries(conn, vectors, scope, gt)
+            results, lats = run_queries(conn, scope, gt)
             agg = aggregate(results, lats)
             agg["n_noise"] = n_noise
             agg["n_facts"] = n_topics * 2 + n_noise
@@ -201,10 +200,10 @@ def rot_curve(root: Path, noise_levels, n_topics=10):
 
 
 def supersession_test(root: Path, n_topics=5):
-    conn, vectors, scope, gt, _ = build_scope(
+    conn, scope, gt, _ = build_scope(
         root / "supersede", n_topics, 0, supersede=False
     )
-    before = aggregate(*run_queries(conn, vectors, scope, gt))
+    before = aggregate(*run_queries(conn, scope, gt))
 
     for _subject, cur_id, old_id in []:
         pass
@@ -215,7 +214,7 @@ def supersession_test(root: Path, n_topics=5):
         conn.execute("UPDATE fact SET tx_to=? WHERE id=?", (SCOPE_NOW + 2000, i))
     conn.commit()
 
-    after = aggregate(*run_queries(conn, vectors, scope, gt))
+    after = aggregate(*run_queries(conn, scope, gt))
     conn.close()
     return {"before_supersession": before, "after_supersession": after}
 
@@ -234,9 +233,9 @@ def main():
 
     report = {}
 
-    conn, vectors, scope, gt, _ = build_scope(root / "baseline", args.topics, 0, supersede=True)
+    conn, scope, gt, _ = build_scope(root / "baseline", args.topics, 0, supersede=True)
     try:
-        results, lats = run_queries(conn, vectors, scope, gt)
+        results, lats = run_queries(conn, scope, gt)
         report["baseline"] = {"aggregate": aggregate(results, lats), "per_query": results}
     finally:
         conn.close()

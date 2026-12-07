@@ -1,7 +1,7 @@
 use mem_gods_hook::bsc::is_py_space;
 use mem_gods_hook::recall::{t0, t1, TIER_BUDGETS_T0, TIER_BUDGETS_T1};
 use mem_gods_hook::render::{render_context, DEFAULT_BUDGET_CHARS};
-use mem_gods_hook::scan::VectorStore;
+
 use mem_gods_hook::scope::resolve_scope;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
@@ -54,8 +54,6 @@ fn main() {
         Err(_) => return,
     };
 
-    let vectors = VectorStore::new(&scope);
-
     let hits = match name {
         "SessionStart" => match t0(&conn, scope.to_str().unwrap_or(""), TIER_BUDGETS_T0) {
             Ok(h) => h,
@@ -67,7 +65,7 @@ fn main() {
             if cleaned.is_empty() {
                 Vec::new()
             } else {
-                match t1(&conn, &vectors, &cleaned, TIER_BUDGETS_T1) {
+                match t1(&conn, &cleaned, TIER_BUDGETS_T1) {
                     Ok(h) => h,
                     Err(_) => return,
                 }

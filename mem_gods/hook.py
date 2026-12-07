@@ -24,7 +24,7 @@ from mem_gods.render import render_context
 from mem_gods.scope import resolve_scope
 from mem_gods.supersede import apply_correction
 from mem_gods.transcript import Turn, read_since
-from mem_gods.vectors import ENC_VER, VectorStore, encode_text
+from mem_gods.vectors import ENC_VER, encode_text
 
 HANDLED = ("SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "PostToolUse")
 
@@ -39,7 +39,7 @@ DRAIN_BUDGET_S = 2.0
 def _report_health(conn, scope_dir) -> None:
     """Say on stderr when memory is degraded; stdout carries only context."""
     try:
-        issues = health_problems(conn, scope_dir)
+        issues = health_problems(conn)
     except Exception:  # noqa: BLE001  a probe must never break a session
         return
     for issue in issues:
@@ -156,7 +156,7 @@ def _pending_episodes(conn, scope: str) -> int:
 
 
 def _extract_new_episodes(
-    conn, scope: str, model, vectors, now: int, deadline: float | None = None
+    conn, scope: str, model, now: int, deadline: float | None = None
 ) -> int:
     """Turn unread episodes into facts, one episode at a time.
 
@@ -205,9 +205,8 @@ def _extract_new_episodes(
                  "fact", now, now, ENC_VER, vec),
             )
             fact_id = cursor.lastrowid
-            # vec is stored on the row (fact.vec); the sidecar (vectors.bin) is no
-            # longer maintained on the write path. Readers fall back to it only
-            # for scopes that predate fact.vec, and those heal via backfill.
+            # vec is stored on the row (fact.vec); scopes that predate fact.vec
+            # heal via backfill on Stop.
             written += 1
             if fact.contradicts is not None:
                 apply_correction(conn, fact.contradicts, fact_id,
@@ -266,7 +265,7 @@ def _revive_abandoned_job(conn, now: int):
     return {"id": row["id"], "attempts": 0}
 
 
-def _drain_extract_jobs(conn, scope: str, vectors, now: int, model=None) -> int:
+def _drain_extract_jobs(conn, scope: str, now: int, model=None) -> int:
     """Retry one queued extraction. Runs on ``SessionStart``. An exhausted job
     is revived on a cooldown, so a fixed extractor picks the work back up.
 
@@ -293,7 +292,7 @@ def _drain_extract_jobs(conn, scope: str, vectors, now: int, model=None) -> int:
 
     deadline = time.monotonic() + DRAIN_BUDGET_S
     try:
-        written = _extract_new_episodes(conn, scope, model, vectors, now, deadline)
+        written = _extract_new_episodes(conn, scope, model, now, deadline)
     except Exception as exc:  # noqa: BLE001  a retry must never break session start
         attempts = int(job["attempts"]) + 1
         # done_at stays NULL on failure: that is what distinguishes a job that
@@ -337,20 +336,19 @@ def handle(event: dict, model=None) -> dict:
 
     conn = open_db(scope_dir)
     try:
-        vectors = VectorStore(scope_dir / "vectors.bin")
         now = int(time.time() * 1000)
 
         if name == "SessionStart":
-            hits = recall(conn, vectors, scope, "", tier="T0")
+            hits = recall(conn, scope, "", tier="T0")
             _report_health(conn, scope_dir)
             # Pick up work a previous Stop could not finish. Bounded and
             # swallowed: the packet above is already correct without it.
             with suppress(Exception):
-                _drain_extract_jobs(conn, scope, vectors, now, model)
+                _drain_extract_jobs(conn, scope, now, model)
             return _context(name, render_context(hits))
 
         if name == "UserPromptSubmit":
-            hits = recall(conn, vectors, scope, event.get("prompt") or "", tier="T1")
+            hits = recall(conn, scope, event.get("prompt") or "", tier="T1")
             text = render_context(hits)
             session = str(event.get("session_id") or "session")
             record_delivery(conn, _next_turn_id(conn, session), hits, "T1", now)
@@ -367,7 +365,7 @@ def handle(event: dict, model=None) -> dict:
                     _enqueue_extract(conn, scope, now, "no extractor configured")
             else:
                 try:
-                    _extract_new_episodes(conn, scope, model, vectors, now)
+                    _extract_new_episodes(conn, scope, model, now)
                 except Exception as exc:  # noqa: BLE001  extraction must never break the session
                     _enqueue_extract(conn, scope, now, f"extraction failed: {exc}")
             # Older scopes may still have facts without a row vector. Fill a

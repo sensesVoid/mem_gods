@@ -80,7 +80,7 @@ def _record(conn, mem_id: str, table_name: str, row_id: int, now: int) -> None:
     )
 
 
-def import_cartridge(path: Path, conn, vectors, scope: str) -> ImportReport:
+def import_cartridge(path: Path, conn, scope: str) -> ImportReport:
     cartridge = read_cartridge(path)
 
     store_type = (cartridge.header.extra or {}).get("store_type", "memory")
@@ -138,7 +138,6 @@ def import_cartridge(path: Path, conn, vectors, scope: str) -> ImportReport:
                 (content, "fact", now, now, 1, vec),
             )
             fact_id = cursor.lastrowid
-            vectors.append(fact_id, vec)
             _record(conn, mem_id, "fact", fact_id, now)
             facts += 1
 

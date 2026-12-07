@@ -1,7 +1,7 @@
 """Database open and schema bootstrap for mem_gods.
 
-The scope directory holds ``memory.db`` (SQLite, WAL) and, once Task 3 lands,
-``vectors.bin``. SQLite is the source of truth; everything else is derived.
+The scope directory holds ``memory.db`` (SQLite, WAL). SQLite is the source of truth;
+hypervectors are stored on the ``fact`` row.
 """
 
 from __future__ import annotations

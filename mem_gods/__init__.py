@@ -1,6 +1,6 @@
 """mem_gods: push-based memory for SQAC.
 
-SQLite is the source of truth; hypervectors are a rebuildable sidecar index;
+SQLite is the source of truth; hypervectors are stored on the fact row;
 extraction runs after the answer, never on the read path.
 """
 

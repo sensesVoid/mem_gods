@@ -50,17 +50,18 @@ def test_backfill_respects_the_batch_limit(tmp_path):
     conn.close()
 
 
-def test_stop_heals_a_legacy_scope(seeded_scope, transcript):
+def test_stop_heals_a_legacy_scope(tmp_path, transcript):
     """The hook does the migration; an agent never runs a command."""
-    conn = open_db(seeded_scope)
+    scope = _scope_with_missing(tmp_path)
+    conn = open_db(scope)
     before = conn.execute("SELECT COUNT(*) FROM fact WHERE vec IS NULL").fetchone()[0]
     conn.close()
     assert before > 0  # the fixture writes pre-vec rows, like an old scope
 
     handle({"hook_event_name": "Stop", "transcript_path": str(transcript),
-            "cwd": str(seeded_scope)})
+            "cwd": str(scope)})
 
-    conn = open_db(seeded_scope)
+    conn = open_db(scope)
     after = conn.execute("SELECT COUNT(*) FROM fact WHERE vec IS NULL").fetchone()[0]
     conn.close()
     assert after == 0

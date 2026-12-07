@@ -121,12 +121,11 @@ def _t0(conn, scope: str, budget_tokens: int) -> list[Hit]:
     return _fill(hits, budget_tokens)
 
 
-def _t1(conn, vectors, query: str, budget_tokens: int) -> list[Hit]:
+def _t1(conn, query: str, budget_tokens: int) -> list[Hit]:
     hits: list[Hit] = []
 
-    # Current beliefs only (tx_to IS NULL). When their vectors are stored in
-    # the row (fact.vec), this is O(live) I/O with no full-file read; otherwise
-    # fall back to scanning vectors.bin for just the live ids.
+    # Current beliefs only (tx_to IS NULL). Vectors live on the row (fact.vec),
+    # so this is O(live) I/O with no full-file read and no sidecar fallback.
     rows = conn.execute(
         "SELECT id, statement, valid_from, vec FROM fact_current"
     ).fetchall()
@@ -134,10 +133,6 @@ def _t1(conn, vectors, query: str, budget_tokens: int) -> list[Hit]:
     if rows and all(r["vec"] is not None for r in rows):
         items = [(r["id"], bytes(r["vec"])) for r in rows]
         distances = dict(scan_pairs(qvec, items, limit=RERANK_LIMIT))
-    elif len(vectors):
-        distances = dict(
-            vectors.scan_ids(qvec, [r["id"] for r in rows], limit=RERANK_LIMIT)
-        )
     else:
         distances = {}
 
@@ -208,7 +203,6 @@ def _t1(conn, vectors, query: str, budget_tokens: int) -> list[Hit]:
 
 def recall(
     conn,
-    vectors,
     scope: str,
     query: str = "",
     budget_tokens: int | None = None,
@@ -230,7 +224,7 @@ def recall(
     if not cleaned:
         # A whitespace prompt must not match everything; it matches nothing.
         return []
-    return _t1(conn, vectors, cleaned, budget)
+    return _t1(conn, cleaned, budget)
 
 
 def record_delivery(

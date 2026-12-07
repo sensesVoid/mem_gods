@@ -9,7 +9,7 @@ from sqac.format import CartridgeHeader, Entry, write_cartridge
 from sqac.store import KIND_FACT, KIND_SKILL, KIND_TURN
 
 from mem_gods.db import SCHEMA_VERSION, open_db
-from mem_gods.vectors import VectorStore, encode_text
+from mem_gods.vectors import encode_text
 
 SCOPE_NOW = 1_700_000_000_000
 
@@ -30,29 +30,29 @@ def repo(tmp_path):
 def _make_scope(root):
     scope_dir = root / "scope"
     conn = open_db(scope_dir)
-    return conn, VectorStore(scope_dir / "vectors.bin"), str(scope_dir)
+    return conn, str(scope_dir)
 
 
 @pytest.fixture
 def empty(tmp_path):
     """An open, seeded-empty scope: no facts, no state, no vectors."""
-    conn, vectors, scope = _make_scope(tmp_path)
-    yield conn, vectors, scope
+    conn, scope = _make_scope(tmp_path)
+    yield conn, scope
     conn.close()
 
 
 @pytest.fixture
 def seeded(tmp_path):
     """A scope with current beliefs, one retired belief, state and a skill."""
-    conn, vectors, scope = _make_scope(tmp_path)
+    conn, scope = _make_scope(tmp_path)
 
     def add_fact(fact_id, statement, tx_to=None):
         conn.execute(
-            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, tx_to, enc_ver)"
-            " VALUES (?,?,?,?,?,?,?)",
-            (fact_id, statement, "fact", SCOPE_NOW, SCOPE_NOW, tx_to, SCHEMA_VERSION),
+            "INSERT INTO fact (id, statement, kind, valid_from, tx_from, tx_to, enc_ver, vec)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (fact_id, statement, "fact", SCOPE_NOW, SCOPE_NOW, tx_to, SCHEMA_VERSION,
+             encode_text(statement)),
         )
-        vectors.append(fact_id, encode_text(statement))
 
     add_fact(1, "The deploy target is the staging blue cluster.")
     add_fact(2, "The deploy target is retired production.", tx_to=SCOPE_NOW + 1000)
@@ -73,7 +73,7 @@ def seeded(tmp_path):
         ("deploy", "Run make deploy.", "procedure", '["deploy","release"]', 1),
     )
 
-    yield conn, vectors, scope
+    yield conn, scope
     conn.close()
 
 
@@ -158,15 +158,15 @@ def transcript(tmp_path):
 @pytest.fixture
 def seeded_scope(seeded):
     """The seeded scope as a directory the hook can open itself."""
-    return Path(seeded[2])
+    return Path(seeded[1])
 
 
 @pytest.fixture
 def tmp_db(tmp_path):
-    """An open scope as (connection, vector store), for importer tests."""
+    """An open scope as (connection,), for importer tests."""
     scope_dir = tmp_path / "scope"
     conn = open_db(scope_dir)
-    yield conn, VectorStore(scope_dir / "vectors.bin")
+    yield (conn,)
     conn.close()
 
 

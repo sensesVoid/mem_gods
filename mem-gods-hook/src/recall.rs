@@ -1,5 +1,5 @@
 use crate::bsc::{BscEncoder, DIMS, NGRAM, SEED, VECTOR_BYTES};
-use crate::scan::{scan_blobs, VectorStore};
+use crate::scan::scan_blobs;
 use rusqlite::Connection;
 use std::collections::HashMap;
 
@@ -169,20 +169,16 @@ pub fn t0(conn: &Connection, scope: &str, budget: usize) -> rusqlite::Result<Vec
 
 pub fn t1(
     conn: &Connection,
-    vectors: &VectorStore,
     query: &str,
     budget: usize,
 ) -> Result<Vec<Hit>, Box<dyn std::error::Error>> {
     let mut hits: Vec<Hit> = Vec::new();
 
-    // Prefer vectors stored in the row (fact.vec): O(live) I/O, no full-file
-    // read. Fall back to vectors.bin when the column is absent or the live
-    // rows predate the column.
+    // Vectors live on the row (fact.vec): O(live) I/O, no sidecar fallback.
     let mut enc = BscEncoder::new(SEED, NGRAM);
     let qvec = enc.encode_bits(query);
 
     let mut fact_hits: Vec<Hit> = Vec::new();
-    let mut handled = false;
     if let Ok(mut stmt) = conn.prepare("SELECT id, statement, vec FROM fact_current") {
         let rows: Vec<(i64, String, Option<Vec<u8>>)> = stmt
             .query_map([], |row| {
@@ -193,13 +189,13 @@ pub fn t1(
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        if rows.is_empty() {
-            handled = true;
-        } else if rows.iter().all(|r| {
-            r.2.as_ref()
-                .map(|v| v.len() == VECTOR_BYTES)
-                .unwrap_or(false)
-        }) {
+        if !rows.is_empty()
+            && rows.iter().all(|r| {
+                r.2.as_ref()
+                    .map(|v| v.len() == VECTOR_BYTES)
+                    .unwrap_or(false)
+            })
+        {
             let items: Vec<(i64, Vec<u8>)> =
                 rows.iter().map(|r| (r.0, r.2.clone().unwrap())).collect();
             let distances: HashMap<i64, u32> = scan_blobs(&qvec, &items, RERANK_LIMIT)
@@ -216,48 +212,9 @@ pub fn t1(
                     });
                 }
             }
-            handled = true;
         }
     }
 
-    if !handled && !vectors.is_empty() {
-        // Fallback: scan vectors.bin for the live ids, then fetch the top texts.
-        let live_ids: Vec<i64> = {
-            let mut stmt = conn.prepare("SELECT id FROM fact WHERE tx_to IS NULL")?;
-            let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
-            rows.collect::<Result<Vec<i64>, _>>()?
-        };
-        let distances: HashMap<i64, u32> = vectors
-            .scan_ids(&qvec, &live_ids, RERANK_LIMIT)
-            .into_iter()
-            .collect();
-        let top_ids: Vec<i64> = distances.keys().copied().collect();
-        if !top_ids.is_empty() {
-            let placeholders = top_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-            let sql = format!(
-                "SELECT id, statement FROM fact WHERE tx_to IS NULL AND id IN ({})",
-                placeholders
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let params: Vec<&dyn rusqlite::ToSql> =
-                top_ids.iter().map(|x| x as &dyn rusqlite::ToSql).collect();
-            let rows = stmt.query_map(params.as_slice(), |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })?;
-            for row in rows {
-                let (fact_id, statement) = row?;
-                if let Some(distance) = distances.get(&fact_id) {
-                    fact_hits.push(Hit {
-                        kind: "fact",
-                        id: fact_id,
-                        text: statement.clone(),
-                        score: 1.0 - (*distance as f64) / (DIMS as f64),
-                        tokens: estimate_tokens(&statement),
-                    });
-                }
-            }
-        }
-    }
     hits.extend(fact_hits);
 
     // Skills are demand-injected: a turn that names an id gets that body, and
@@ -386,7 +343,6 @@ mod tests {
 
         let hits = t1(
             &conn,
-            &VectorStore::new(dir.path()),
             "follow skill 7 please",
             800,
         )
@@ -405,13 +361,10 @@ mod tests {
             [],
         )
         .unwrap();
-        let dir = tempdir().unwrap();
-        let vectors = VectorStore::new(dir.path());
-
-        let released = t1(&conn, &vectors, "they prematurely released it", 800).unwrap();
+        let released = t1(&conn, "they prematurely released it", 800).unwrap();
         assert!(skill_hits(&released).is_empty());
 
-        let releasing = t1(&conn, &vectors, "ready to release", 800).unwrap();
+        let releasing = t1(&conn, "ready to release", 800).unwrap();
         assert_eq!(skill_hits(&releasing).len(), 1);
     }
 
@@ -431,7 +384,7 @@ mod tests {
         }
         let dir = tempdir().unwrap();
 
-        let hits = t1(&conn, &VectorStore::new(dir.path()), "deploy", 800).unwrap();
+        let hits = t1(&conn, "deploy", 800).unwrap();
         assert_eq!(skill_hits(&hits).len(), 1);
     }
 
@@ -463,15 +416,7 @@ mod tests {
         )
         .unwrap();
 
-        let dir = tempdir().unwrap();
-        let mut enc = BscEncoder::new(SEED, NGRAM);
-        std::fs::write(
-            dir.path().join("vectors.bin"),
-            enc.encode_bits("deploy target is staging"),
-        )
-        .unwrap();
-
-        let hits = t1(&conn, &VectorStore::new(dir.path()), "deploy", 800).unwrap();
+        let hits = t1(&conn, "deploy", 800).unwrap();
         assert_eq!(hits[0].kind, "skill");
         assert_eq!(hits[0].text, "Run make deploy.");
         assert_eq!(hits[0].score, 1.0);
@@ -498,12 +443,11 @@ mod tests {
         )
         .unwrap();
 
-        let dir = tempdir().unwrap();
-        let hits = t1(&conn, &VectorStore::new(dir.path()), "deploy target", 800).unwrap();
+        let hits = t1(&conn, "deploy target", 800).unwrap();
         assert_eq!(
             hits.iter().find(|h| h.kind == "fact").map(|h| h.id),
             Some(1),
-            "a row-stored vector must be scanned without vectors.bin"
+            "a row-stored vector must be scanned"
         );
     }
 
@@ -516,8 +460,7 @@ mod tests {
         )
         .unwrap();
 
-        let dir = tempdir().unwrap();
-        let hits = t1(&conn, &VectorStore::new(dir.path()), "anything", 800).unwrap();
+        let hits = t1(&conn, "anything", 800).unwrap();
         assert!(
             hits.is_empty(),
             "an unembedded fact must be skipped, not scored at distance 0"
