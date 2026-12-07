@@ -206,6 +206,44 @@ def _resolve_target(target: str, src_path: Path, maps):
     return _one(by_title.get(target.lower())) or _one(by_stem.get(target.lower()))
 
 
+def _rebuild_links(conn, scope: str, maps) -> int:
+    """Rebuild every edge from the link-bearing chunks currently stored.
+
+    This is what completes an edge when a target file appears later: the
+    source did not change, so a changed-file pass would never see it.
+    """
+    rows = conn.execute(
+        "SELECT c.doc_id, d.path, c.text FROM doc_chunk c"
+        " JOIN doc d ON d.id = c.doc_id"
+        " WHERE d.scope=? AND (c.text LIKE '%[[%' OR c.text LIKE '%](%')"
+        " ORDER BY c.doc_id, c.ordinal",
+        (scope,),
+    ).fetchall()
+    by_doc: dict[int, tuple[str, list[str]]] = {}
+    for row in rows:
+        doc_id = int(row["doc_id"])
+        path, texts = by_doc.setdefault(doc_id, (row["path"], []))
+        texts.append(row["text"])
+
+    conn.execute(
+        "DELETE FROM doc_link WHERE src_doc_id IN (SELECT id FROM doc WHERE scope=?)",
+        (scope,),
+    )
+    links = 0
+    for src_id, (path, texts) in by_doc.items():
+        for target in extract_links("\n".join(texts)):
+            dst_id = _resolve_target(target, Path(path), maps)
+            if dst_id is None or dst_id == src_id:
+                continue
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO doc_link (src_doc_id, dst_doc_id, kind)"
+                " VALUES (?,?,?)",
+                (src_id, dst_id, "link"),
+            )
+            links += cursor.rowcount
+    return links
+
+
 def ingest(
     conn,
     scope: str,
@@ -224,7 +262,6 @@ def ingest(
     search_roots = _roots(scope_path, roots)
     deadline = time.monotonic() + max(0.0, budget_s)
     seen: set[str] = set()
-    pending: list[tuple[int, Path, str]] = []
     budget_hit = False
 
     started = not conn.in_transaction
@@ -303,9 +340,6 @@ def ingest(
                         (doc_id, ordinal, chunk, estimate_tokens(chunk),
                          encode_text(chunk)),
                     )
-                for target in extract_links(text):
-                    pending.append((doc_id, path, target))
-
                 report["docs"] += 1
                 report["chunks"] += len(chunks)
             if budget_hit:
@@ -324,16 +358,8 @@ def ingest(
                     report["deleted"] += 1
 
         maps = _link_maps(conn, scope)
-        for src_id, src_path, target in pending:
-            dst_id = _resolve_target(target, src_path, maps)
-            if dst_id is None or dst_id == src_id:
-                continue
-            conn.execute(
-                "INSERT OR IGNORE INTO doc_link (src_doc_id, dst_doc_id, kind)"
-                " VALUES (?,?,?)",
-                (src_id, dst_id, "link"),
-            )
-            report["links"] += 1
+        if report["docs"] or report["deleted"]:
+            report["links"] = _rebuild_links(conn, scope, maps)
         ok = True
     finally:
         if started:

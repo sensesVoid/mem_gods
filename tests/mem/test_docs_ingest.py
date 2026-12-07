@@ -77,6 +77,17 @@ def test_ingest_removes_deleted_files_and_broken_links(tmp_path):
     conn.close()
 
 
+def test_a_new_target_completes_an_existing_link(tmp_path):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / "a.md").write_text("See [[b]].", encoding="utf-8")
+    conn = open_db(tmp_path / "scope")
+    assert ingest(conn, "s", 1, roots=[notes])["links"] == 0
+    (notes / "b.md").write_text("b", encoding="utf-8")
+    assert ingest(conn, "s", 2, roots=[notes])["links"] == 1
+    conn.close()
+
+
 def test_ingest_removes_a_doc_that_becomes_unreadable(tmp_path):
     notes = tmp_path / "notes"
     notes.mkdir()
